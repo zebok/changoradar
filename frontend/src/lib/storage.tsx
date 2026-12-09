@@ -20,7 +20,6 @@ import type {
 
 const LS = {
   theme: 'changoRadar_theme',
-  simpleMode: 'changoRadar_simple_mode',
   cart: 'changoRadar_cart_v2',
   legacyCart: 'changoRadar_cart',
   favs: 'changoRadar_favorites',
@@ -86,8 +85,6 @@ export interface InviteLinkResult {
 interface AppStateContextValue {
   theme: 'light' | 'dark'
   toggleTheme: () => void
-  simpleMode: boolean
-  toggleSimpleMode: () => void
   preferredStores: string[]
   togglePreferredStore: (storeKey: string) => void
   cart: CartEntry[]
@@ -136,10 +133,6 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const saved = localStorage.getItem(LS.theme)
     return saved === 'dark' ? 'dark' : 'light'
-  })
-
-  const [simpleMode, setSimpleMode] = useState<boolean>(() => {
-    return localStorage.getItem(LS.simpleMode) === 'true'
   })
 
   const [preferredStores, setPreferredStores] = useState<string[]>(() =>
@@ -191,11 +184,6 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   }, [theme])
 
   useEffect(() => {
-    document.documentElement.dataset.mode = simpleMode ? 'simple' : 'standard'
-    localStorage.setItem(LS.simpleMode, String(simpleMode))
-  }, [simpleMode])
-
-  useEffect(() => {
     if (!activeHouseholdId) {
       saveJSON(LS.cart, cart)
     }
@@ -220,7 +208,6 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   // Sincronizar preferencias del perfil de Supabase cuando carga
   useEffect(() => {
     if (!profile) return
-    setSimpleMode(Boolean(profile.simple_mode))
     if (Array.isArray(profile.preferred_stores) && profile.preferred_stores.length > 0) {
       setPreferredStores(profile.preferred_stores)
     }
@@ -309,7 +296,6 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
         // Subir preferencias locales iniciales al perfil si el perfil estaba vacío
         await updateProfile({
-          simple_mode: localStorage.getItem(LS.simpleMode) === 'true',
           exclusion_presets: loadJSON<string[]>(LS.exclusionsPresets, []),
           custom_exclusions: loadJSON<string[]>(LS.exclusionsCustom, []),
           preferred_stores: loadJSON<string[]>(LS.preferredStores, ALL_STORES),
@@ -571,15 +557,6 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const toggleTheme = useCallback(() => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
   }, [])
-
-  const toggleSimpleMode = useCallback(() => {
-    setSimpleMode((prev) => {
-      const next = !prev
-      showToast(next ? 'Modo Simple activado (letra grande)' : 'Modo Estándar activado')
-      if (user?.id) void updateProfile({ simple_mode: next })
-      return next
-    })
-  }, [showToast, user?.id, updateProfile])
 
   const togglePreferredStore = useCallback(
     (storeKey: string) => {
@@ -874,8 +851,6 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     () => ({
       theme,
       toggleTheme,
-      simpleMode,
-      toggleSimpleMode,
       preferredStores,
       togglePreferredStore,
       cart,
@@ -917,8 +892,6 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     [
       theme,
       toggleTheme,
-      simpleMode,
-      toggleSimpleMode,
       preferredStores,
       togglePreferredStore,
       cart,

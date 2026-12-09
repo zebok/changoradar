@@ -1,12 +1,12 @@
 import {
+  RiArrowDownSLine,
+  RiArrowUpSLine,
   RiHeartFill,
-  RiPriceTag3Line,
-  RiRobot2Line,
-  RiShoppingCart2Line,
+  RiLayoutGridLine,
   RiSparkling2Line,
 } from '@remixicon/react'
 import { useQueries, useQuery } from '@tanstack/react-query'
-import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useWindowVirtualizer } from '@tanstack/react-virtual'
 import { zodValidator } from '@tanstack/zod-adapter'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -65,10 +65,32 @@ function useResponsiveColumns(): number {
   return cols
 }
 
+const QUICK_CATEGORY_SLUGS = new Set([
+  'almacen',
+  'lacteos',
+  'bebidas',
+  'carnes',
+  'verduleria',
+  'limpieza',
+])
+
+const DAILY_SUPERMARKET_SLUGS = new Set([
+  'almacen',
+  'lacteos',
+  'desayuno',
+  'bebidas',
+  'carnes',
+  'verduleria',
+  'congelados',
+  'limpieza',
+  'perfumeria',
+])
+
 function StorefrontPage() {
   const search = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
-  const { simpleMode, favorites, activeExclusionKeywords } = useAppState()
+  const { favorites, activeExclusionKeywords } = useAppState()
+  const [allCatsOpen, setAllCatsOpen] = useState(false)
 
   const activeCat = search.cat ?? 'featured'
   const queryText = search.q ?? ''
@@ -265,81 +287,159 @@ function StorefrontPage() {
     )
   }
 
+  const allCategories = indexData?.categories ?? []
+  const quickCategories = allCategories.filter((c) => QUICK_CATEGORY_SLUGS.has(c.slug))
+  const activeExtraCategory =
+    activeCat !== 'featured' && !QUICK_CATEGORY_SLUGS.has(activeCat)
+      ? allCategories.find((c) => c.slug === activeCat)
+      : undefined
+  const dailyCategories = allCategories.filter((c) => DAILY_SUPERMARKET_SLUGS.has(c.slug))
+  const moreCategories = allCategories.filter((c) => !DAILY_SUPERMARKET_SLUGS.has(c.slug))
+
+  const selectCategory = (slug: string | undefined) => {
+    updateSearch({ cat: slug })
+    setAllCatsOpen(false)
+  }
+
   return (
-    <div className="space-y-5">
-      {/* Accesos gigantes cuando Modo Simple está activo (mamá / papá) */}
-      {simpleMode ? (
-        <div className="grid gap-3 sm:grid-cols-3">
-          <Link
-            to="/asistente"
-            className="flex items-center gap-3 rounded-2xl border-2 border-teal-600 bg-teal-50 p-4 font-bold text-teal-900 shadow-xs dark:bg-teal-950/50 dark:text-teal-200"
+    <div className="space-y-4">
+      {/* Selector de rubros limpio y ordenado (sin carrusel infinito) */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => selectCategory(undefined)}
+            className={cx(
+              'inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-sm font-semibold transition',
+              activeCat === 'featured'
+                ? 'border-teal-700 bg-teal-700 text-white shadow-xs'
+                : 'border-slate-200 bg-white text-slate-700 hover:border-teal-500 hover:bg-teal-50/40 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200',
+            )}
           >
-            <RiRobot2Line className="h-8 w-8 shrink-0 text-teal-700 dark:text-teal-300" />
-            <div>
-              <p className="text-base">¿Dónde está más barato?</p>
-              <p className="text-xs font-normal opacity-80">Preguntale o dictale a Changui</p>
-            </div>
-          </Link>
-          <Link
-            to="/changuito"
-            className="flex items-center gap-3 rounded-2xl border-2 border-amber-500 bg-amber-50 p-4 font-bold text-amber-900 shadow-xs dark:bg-amber-950/40 dark:text-amber-200"
-          >
-            <RiShoppingCart2Line className="h-8 w-8 shrink-0 text-amber-600" />
-            <div>
-              <p className="text-base">Mi Changuito</p>
-              <p className="text-xs font-normal opacity-80">Ver en qué súper gastar menos</p>
-            </div>
-          </Link>
-          <Link
-            to="/promos"
-            className="flex items-center gap-3 rounded-2xl border-2 border-blue-500 bg-blue-50 p-4 font-bold text-blue-900 shadow-xs dark:bg-blue-950/40 dark:text-blue-200"
-          >
-            <RiPriceTag3Line className="h-8 w-8 shrink-0 text-blue-600" />
-            <div>
-              <p className="text-base">¿Es buena esta promo?</p>
-              <p className="text-xs font-normal opacity-80">Chequear 2do al 70% o 3x2</p>
-            </div>
-          </Link>
-        </div>
-      ) : null}
+            <RiSparkling2Line className="h-4 w-4" />
+            <span>Destacados</span>
+          </button>
 
-      {/* Barra de categorías particionadas (descarga bajo demanda) */}
-      <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-1">
-        <button
-          type="button"
-          onClick={() => updateSearch({ cat: undefined })}
-          className={cx(
-            'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-semibold transition-all',
-            activeCat === 'featured'
-              ? 'border-teal-700 bg-teal-700 text-white shadow-xs'
-              : 'border-slate-200 bg-white text-slate-700 hover:border-teal-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200',
-          )}
-        >
-          <RiSparkling2Line className="h-3.5 w-3.5" />
-          <span>Destacados</span>
-          <span className="opacity-75">({indexData?.featured.length ?? 0})</span>
-        </button>
+          {quickCategories.map((cat) => {
+            const isActive = activeCat === cat.slug
+            return (
+              <button
+                key={cat.slug}
+                type="button"
+                onClick={() => selectCategory(cat.slug)}
+                className={cx(
+                  'inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-sm font-semibold transition',
+                  isActive
+                    ? 'border-teal-700 bg-teal-700 text-white shadow-xs'
+                    : 'border-slate-200 bg-white text-slate-700 hover:border-teal-500 hover:bg-teal-50/40 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200',
+                )}
+              >
+                <span>{CATEGORY_EMOJIS[cat.slug] ?? '📦'}</span>
+                <span>{cat.label}</span>
+              </button>
+            )
+          })}
 
-        {(indexData?.categories ?? []).map((cat) => {
-          const isActive = activeCat === cat.slug
-          return (
+          {activeExtraCategory ? (
             <button
-              key={cat.slug}
               type="button"
-              onClick={() => updateSearch({ cat: cat.slug })}
-              className={cx(
-                'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-semibold transition-all',
-                isActive
-                  ? 'border-teal-700 bg-teal-700 text-white shadow-xs'
-                  : 'border-slate-200 bg-white text-slate-700 hover:border-teal-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200',
-              )}
+              onClick={() => selectCategory(undefined)}
+              title="Quitar rubro seleccionado"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-teal-700 bg-teal-700 px-3.5 py-2 text-sm font-semibold text-white shadow-xs"
             >
-              <span>{CATEGORY_EMOJIS[cat.slug] ?? '📦'}</span>
-              <span>{cat.label}</span>
-              <span className="tabular-nums opacity-70">{cat.count.toLocaleString('es-AR')}</span>
+              <span>{CATEGORY_EMOJIS[activeExtraCategory.slug] ?? '📦'}</span>
+              <span>{activeExtraCategory.label}</span>
+              <span className="ml-1 opacity-80">×</span>
             </button>
-          )
-        })}
+          ) : null}
+
+          <button
+            type="button"
+            onClick={() => setAllCatsOpen((prev) => !prev)}
+            aria-expanded={allCatsOpen}
+            className={cx(
+              'inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-sm font-semibold transition',
+              allCatsOpen
+                ? 'border-teal-600 bg-teal-50 text-teal-900 dark:border-teal-500 dark:bg-teal-950/60 dark:text-teal-200'
+                : 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200/70 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100',
+            )}
+          >
+            <RiLayoutGridLine className="h-4 w-4" />
+            <span>Todos los rubros ({allCategories.length})</span>
+            {allCatsOpen ? <RiArrowUpSLine className="h-4 w-4" /> : <RiArrowDownSLine className="h-4 w-4" />}
+          </button>
+        </div>
+
+        {/* Grilla desplegable clara agrupada en 2 secciones */}
+        {allCatsOpen ? (
+          <Card className="space-y-4 border-teal-200/80 p-4 shadow-md dark:border-teal-900/60">
+            <div>
+              <p className="mb-2.5 text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                Supermercado diario
+              </p>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+                {dailyCategories.map((cat) => {
+                  const isActive = activeCat === cat.slug
+                  return (
+                    <button
+                      key={cat.slug}
+                      type="button"
+                      onClick={() => selectCategory(cat.slug)}
+                      className={cx(
+                        'flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition',
+                        isActive
+                          ? 'border-teal-600 bg-teal-50 text-teal-900 ring-1 ring-teal-500 dark:bg-teal-950/60 dark:text-teal-200'
+                          : 'border-slate-200 bg-white text-slate-800 hover:border-teal-400 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800',
+                      )}
+                    >
+                      <span className="text-xl leading-none">{CATEGORY_EMOJIS[cat.slug] ?? '📦'}</span>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold">{cat.label}</p>
+                        <p className="text-xs tabular-nums text-slate-500">
+                          {cat.count.toLocaleString('es-AR')} productos
+                        </p>
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            {moreCategories.length > 0 ? (
+              <div className="border-t border-slate-100 pt-3.5 dark:border-slate-800">
+                <p className="mb-2.5 text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Bebés, Mascotas, Hogar y Más
+                </p>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+                  {moreCategories.map((cat) => {
+                    const isActive = activeCat === cat.slug
+                    return (
+                      <button
+                        key={cat.slug}
+                        type="button"
+                        onClick={() => selectCategory(cat.slug)}
+                        className={cx(
+                          'flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition',
+                          isActive
+                            ? 'border-teal-600 bg-teal-50 text-teal-900 ring-1 ring-teal-500 dark:bg-teal-950/60 dark:text-teal-200'
+                            : 'border-slate-200 bg-white text-slate-800 hover:border-teal-400 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800',
+                        )}
+                      >
+                        <span className="text-xl leading-none">{CATEGORY_EMOJIS[cat.slug] ?? '📦'}</span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-semibold">{cat.label}</p>
+                          <p className="text-xs tabular-nums text-slate-500">
+                            {cat.count.toLocaleString('es-AR')} productos
+                          </p>
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            ) : null}
+          </Card>
+        ) : null}
       </div>
 
       {/* Toolbar de filtros y ordenamiento (sincronizados en URL por TanStack Router) */}

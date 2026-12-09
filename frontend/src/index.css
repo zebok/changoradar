@@ -25,19 +25,7 @@
   }
 }
 
-/* Modo Simple (mamá / papá): tipografía más grande y objetivos táctiles ≥ 48px */
-[data-mode="simple"] {
-  font-size: 18px;
-}
-
-[data-mode="simple"] button,
-[data-mode="simple"] a,
-[data-mode="simple"] input,
-[data-mode="simple"] select {
-  min-height: 48px;
-}
-
-/* Ocultar scrollbar horizontal en barra de categorías mobile */
+/* Ocultar scrollbar horizontal cuando haga falta */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }

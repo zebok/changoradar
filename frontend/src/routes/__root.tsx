@@ -32,8 +32,6 @@ function RootLayout() {
   const {
     theme,
     toggleTheme,
-    simpleMode,
-    toggleSimpleMode,
     cartTotalQty,
     activeExclusionKeywords,
     activeHousehold,
@@ -114,7 +112,7 @@ function RootLayout() {
     { to: '/hogar', label: 'Hogares', icon: RiHome4Line },
     { to: '/promos', label: '¿Es Promo?', icon: RiPriceTag3Line },
     { to: '/asistente', label: 'Changui IA', icon: RiRobot2Line },
-    { to: '/analytics', label: 'Analytics BI', icon: RiBarChartGroupedLine },
+    { to: '/analytics', label: 'Estadísticas', icon: RiBarChartGroupedLine },
     { to: '/perfil', label: 'Perfil', icon: RiUser3Line },
   ] as const
 
@@ -148,26 +146,26 @@ function RootLayout() {
               type="search"
               value={quickSearch}
               onChange={(e) => setQuickSearch(e.target.value)}
-              placeholder="Buscar yerba, pañales, leche, aceite, mascotas, electro o EAN…"
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-4 pl-10 text-sm outline-none transition focus:border-teal-600 focus:bg-white focus:ring-2 focus:ring-teal-500/20 dark:border-slate-700 dark:bg-slate-800 dark:focus:bg-slate-900"
+              placeholder="Buscar yerba, leche, café, pañales, mascotas o marca…"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pr-11 pl-10 text-sm outline-none transition focus:border-teal-600 focus:bg-white focus:ring-2 focus:ring-teal-500/20 dark:border-slate-700 dark:bg-slate-800 dark:focus:bg-slate-900"
             />
+            <button
+              type="button"
+              onClick={startVoiceSearch}
+              title="Buscar dictando por voz"
+              aria-label="Buscar dictando por voz"
+              className={cx(
+                'absolute top-1/2 right-2 -translate-y-1/2 rounded-lg p-1.5 transition',
+                listening
+                  ? 'bg-rose-100 text-rose-600 animate-pulse dark:bg-rose-950'
+                  : 'text-slate-400 hover:bg-slate-200/70 hover:text-teal-700 dark:hover:bg-slate-700',
+              )}
+            >
+              <RiMicLine className="h-4 w-4" />
+            </button>
           </form>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            <button
-              type="button"
-              onClick={toggleSimpleMode}
-              title="Cambiar entre Modo Estándar y Modo Simple (letra grande)"
-              className={cx(
-                'hidden items-center gap-1 rounded-xl border px-2.5 py-2 text-xs font-semibold transition lg:inline-flex',
-                simpleMode
-                  ? 'border-teal-600 bg-teal-600 text-white'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200',
-              )}
-            >
-              {simpleMode ? 'Modo Simple: ON' : 'Modo Simple'}
-            </button>
-
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
@@ -274,41 +272,6 @@ function RootLayout() {
           </div>
         </div>
       </header>
-
-      {/* Barra gigante de 3 botones cuando está activo Modo Simple (mamá / papá) */}
-      {simpleMode ? (
-        <div className="border-b border-teal-200 bg-teal-50/90 dark:border-teal-900 dark:bg-teal-950/40">
-          <div className="mx-auto grid max-w-7xl grid-cols-3 gap-2 px-4 py-2.5">
-            <Link
-              to="/"
-              className="flex items-center justify-center gap-2 rounded-2xl bg-white px-3 py-3 text-sm font-extrabold text-teal-900 shadow-xs ring-1 ring-teal-200 dark:bg-slate-900 dark:text-teal-200 dark:ring-teal-800"
-            >
-              <RiSearchLine className="h-5 w-5" />
-              Buscar precio
-            </Link>
-            <Link
-              to="/changuito"
-              className="flex items-center justify-center gap-2 rounded-2xl bg-teal-700 px-3 py-3 text-sm font-extrabold text-white shadow-xs"
-            >
-              <RiShoppingCart2Line className="h-5 w-5" />
-              Mi Lista ({cartTotalQty})
-            </Link>
-            <button
-              type="button"
-              onClick={startVoiceSearch}
-              className={cx(
-                'flex items-center justify-center gap-2 rounded-2xl px-3 py-3 text-sm font-extrabold shadow-xs',
-                listening
-                  ? 'bg-rose-600 text-white'
-                  : 'bg-white text-teal-900 ring-1 ring-teal-200 dark:bg-slate-900 dark:text-teal-200 dark:ring-teal-800',
-              )}
-            >
-              <RiMicLine className="h-5 w-5" />
-              {listening ? 'Escuchando…' : 'Dictar'}
-            </button>
-          </div>
-        </div>
-      ) : null}
 
       {/* Main Content */}
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5">

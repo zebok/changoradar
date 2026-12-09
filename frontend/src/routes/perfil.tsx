@@ -36,8 +36,6 @@ function PerfilPage() {
   } = useAuth()
 
   const {
-    simpleMode,
-    toggleSimpleMode,
     preferredStores,
     togglePreferredStore,
     activeExclusionPresets,
@@ -214,36 +212,12 @@ function PerfilPage() {
         ) : null}
       </Card>
 
-      {/* Preferencias personales + Modo Simple */}
+      {/* Preferencias personales */}
       <Card className="space-y-4">
         <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
           <RiUser3Line className="h-4 w-4 text-teal-600" />
-          Preferencias y Modo Simple
+          Preferencias personales
         </h2>
-
-        {/* Modo Simple destacado (para mamá / papá) */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-200 bg-teal-50/50 p-3.5 dark:border-teal-900 dark:bg-teal-950/20">
-          <div>
-            <p className="text-sm font-bold text-slate-900 dark:text-white">
-              Modo Simple (ideal para mamá, papá o compras rápidas)
-            </p>
-            <p className="text-xs text-slate-600 dark:text-slate-400">
-              Agranda la letra, los botones táctiles y muestra 3 accesos gigantes arriba: Buscar, Mi Lista y Dictar por voz.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={toggleSimpleMode}
-            className={cx(
-              'rounded-xl px-4 py-2 text-xs font-bold transition',
-              simpleMode
-                ? 'bg-teal-700 text-white hover:bg-teal-800'
-                : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100',
-            )}
-          >
-            {simpleMode ? 'Activado ✓' : 'Activar Modo Simple'}
-          </button>
-        </div>
 
         <form onSubmit={handleSaveProfile} className="space-y-4">
           <div>

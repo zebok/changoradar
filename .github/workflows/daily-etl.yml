@@ -140,7 +140,7 @@ jobs:
           fi
 
       - name: Sync daily snapshot to Supabase Catalog (SCD Type 2, optional)
-        if: ${{ (inputs.mode || 'fmcg') != 'demo' }}
+        if: ${{ (inputs.mode || 'fmcg') != 'demo' && (inputs.mode || 'fmcg') != 'publish_hf' }}
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |

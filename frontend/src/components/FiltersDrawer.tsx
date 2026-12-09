@@ -28,8 +28,6 @@ export function FiltersDrawer({
     clearExclusions,
     favorites,
     importFavorites,
-    simpleMode,
-    toggleSimpleMode,
     showToast,
   } = useAppState()
 
@@ -75,35 +73,6 @@ export function FiltersDrawer({
           </div>
 
           <div className="flex-1 space-y-6 overflow-y-auto p-5">
-            {/* Modo Simple (Mamá / Papá) */}
-            <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-4 dark:border-teal-900 dark:bg-teal-950/40">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-sm font-bold text-teal-900 dark:text-teal-200">
-                    Modo Simple (letra grande)
-                  </p>
-                  <p className="text-xs text-teal-700 dark:text-teal-400">
-                    Botones grandes y vista simplificada para usar en el súper sin esfuerzo.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={simpleMode}
-                  onClick={toggleSimpleMode}
-                  className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
-                    simpleMode ? 'bg-teal-600' : 'bg-slate-300 dark:bg-slate-700'
-                  }`}
-                >
-                  <span
-                    className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow transition ${
-                      simpleMode ? 'translate-x-5' : 'translate-x-0'
-                    }`}
-                  />
-                </button>
-              </div>
-            </div>
-
             {/* Supermercado */}
             <div>
               <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500">
@@ -208,7 +177,7 @@ export function FiltersDrawer({
                 Respaldar Favoritos ({favorites.length})
               </h4>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Exportá o importá tu lista en JSON (en Fase 2 se sincroniza automáticamente con tu Hogar en Supabase).
+                Exportá o importá tu lista de favoritos en formato JSON como copia de seguridad.
               </p>
               <div className="mt-3 flex gap-2">
                 <button
