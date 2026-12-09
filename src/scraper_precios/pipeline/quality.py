@@ -378,8 +378,37 @@ def evaluate_quality_gate(
                 )
             )
 
-        prev_med = float(prev_df["price"].median() or 0.0) if "price" in prev_df.columns and not prev_df.is_empty() else 0.0
-        today_med = float(latest_df["price"].median() or 0.0) if "price" in latest_df.columns and not latest_df.is_empty() else 0.0
+        # Comparar mediana sobre EANs compartidos entre ayer y hoy (inmune a cambios de mix por nuevas categorías)
+        prev_med = 0.0
+        today_med = 0.0
+        med_scope = f"vs dt={prev_dt}"
+        if (
+            "price" in prev_df.columns
+            and "price" in latest_df.columns
+            and not prev_df.is_empty()
+            and not latest_df.is_empty()
+        ):
+            if "ean_clean" in prev_df.columns and "ean_clean" in latest_df.columns:
+                prev_eans = (
+                    prev_df.filter(pl.col("ean_clean").is_not_null() & (pl.col("ean_clean") != ""))
+                    .group_by("ean_clean")
+                    .agg(pl.col("price").median().alias("prev_price"))
+                )
+                today_eans = (
+                    latest_df.filter(pl.col("ean_clean").is_not_null() & (pl.col("ean_clean") != ""))
+                    .group_by("ean_clean")
+                    .agg(pl.col("price").median().alias("today_price"))
+                )
+                shared = prev_eans.join(today_eans, on="ean_clean", how="inner")
+                if len(shared) >= 10:
+                    prev_med = float(shared["prev_price"].median() or 0.0)
+                    today_med = float(shared["today_price"].median() or 0.0)
+                    med_scope = f"{len(shared):,} EANs compartidos vs dt={prev_dt}"
+
+            if prev_med <= 0 or today_med <= 0:
+                prev_med = float(prev_df["price"].median() or 0.0)
+                today_med = float(latest_df["price"].median() or 0.0)
+
         if prev_med > 0 and today_med > 0:
             jump_pct = abs(today_med - prev_med) / prev_med * 100.0
             checks.append(
@@ -388,7 +417,7 @@ def evaluate_quality_gate(
                     passed=jump_pct <= max_median_price_jump_pct,
                     observed=f"{jump_pct:.1f}% (${today_med:,.0f} vs ${prev_med:,.0f})",
                     threshold=f"<= {max_median_price_jump_pct:.1f}% variación",
-                    detail=f"Mediana de precios vs dt={prev_dt}",
+                    detail=f"Mediana de precios ({med_scope})",
                 )
             )
         else:
