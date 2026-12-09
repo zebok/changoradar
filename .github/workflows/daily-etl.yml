@@ -81,7 +81,7 @@ jobs:
       - name: Pull recent historical snapshots from Hugging Face Datasets
         if: ${{ (inputs.mode || 'fmcg') != 'demo' }}
         env:
-          HF_DATASET_REPO: ${{ vars.HF_DATASET_REPO || 'zebok/changoradar' }}
+          HF_DATASET_REPO: ${{ vars.HF_DATASET_REPO || 'zebok8/changoradar' }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           uv run scraper hf pull --repo "$HF_DATASET_REPO" --days 35 || \
@@ -117,7 +117,7 @@ jobs:
       - name: Push daily partition to Hugging Face Datasets
         if: ${{ (inputs.mode || 'fmcg') != 'demo' && inputs.push_hf != false }}
         env:
-          HF_DATASET_REPO: ${{ vars.HF_DATASET_REPO || 'zebok/changoradar' }}
+          HF_DATASET_REPO: ${{ vars.HF_DATASET_REPO || 'zebok8/changoradar' }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           if [ -z "$HF_TOKEN" ]; then

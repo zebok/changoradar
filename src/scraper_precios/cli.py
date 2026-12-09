@@ -358,7 +358,7 @@ def handle_hf_command(args: argparse.Namespace) -> None:
     """Sincroniza el Lakehouse Parquet con Hugging Face Datasets."""
     settings = Settings()
     data_dir = _resolve_data_dir(args)
-    repo_id = (getattr(args, "repo", None) or settings.hf_dataset_repo or "zebok/changoradar").strip()
+    repo_id = (getattr(args, "repo", None) or settings.hf_dataset_repo or "zebok8/changoradar").strip()
     token = getattr(args, "token", None) or settings.hf_token or None
 
     if args.hf_action == "card":
@@ -675,7 +675,7 @@ def main() -> None:
     hf_sub = hf_p.add_subparsers(dest="hf_action", required=True)
 
     hf_pull = hf_sub.add_parser("pull", help="Descarga los últimos N días Silver + métricas desde HF")
-    hf_pull.add_argument("--repo", type=str, default=None, help="Repo HF (default: HF_DATASET_REPO o zebok/changoradar)")
+    hf_pull.add_argument("--repo", type=str, default=None, help="Repo HF (default: HF_DATASET_REPO o zebok8/changoradar)")
     hf_pull.add_argument("--data-dir", type=str, default=None)
     hf_pull.add_argument("--days", type=int, default=35, help="Últimos N días Silver a descargar (0 = todos)")
     hf_pull.add_argument("--no-gold", action="store_true")
@@ -685,7 +685,7 @@ def main() -> None:
     hf_pull.add_argument("--token", type=str, default=None)
 
     hf_push = hf_sub.add_parser("push", help="Publica una partición diaria o backfill completo en HF")
-    hf_push.add_argument("--repo", type=str, default=None, help="Repo HF (default: HF_DATASET_REPO o zebok/changoradar)")
+    hf_push.add_argument("--repo", type=str, default=None, help="Repo HF (default: HF_DATASET_REPO o zebok8/changoradar)")
     hf_push.add_argument("--data-dir", type=str, default=None)
     hf_push.add_argument("--dt", type=str, default=None, help="Partición YYYY-MM-DD (default: la más reciente)")
     hf_push.add_argument("--all", action="store_true", help="Backfill resumible en lotes de todas las particiones locales")

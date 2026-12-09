@@ -3,7 +3,7 @@
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Polars](https://img.shields.io/badge/ETL-Polars%20%2B%20Parquet-0f766e)](https://pola.rs/)
 [![DuckDB](https://img.shields.io/badge/Analytics-DuckDB%20SQL-FFF000?logo=duckdb&logoColor=black)](https://duckdb.org/)
-[![Hugging Face Datasets](https://img.shields.io/badge/Lakehouse-HF%20Datasets-FFD21E?logo=huggingface&logoColor=black)](https://huggingface.co/datasets/zebok/changoradar)
+[![Hugging Face Datasets](https://img.shields.io/badge/Lakehouse-HF%20Datasets-FFD21E?logo=huggingface&logoColor=black)](https://huggingface.co/datasets/zebok8/changoradar)
 [![FastAPI](https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![Terraform](https://img.shields.io/badge/IaC-Terraform%20GCP-7B42BC?logo=terraform&logoColor=white)](./terraform/)
 [![GitHub Pages](https://img.shields.io/badge/Web%20App-Pages-2088FF?logo=github&logoColor=white)](https://zebok.github.io/changoradar/)

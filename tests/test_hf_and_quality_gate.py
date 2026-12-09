@@ -144,13 +144,13 @@ def test_build_dataset_card_contains_yaml_configs_and_stats(tmp_path: Path) -> N
     _write_silver_partition(tmp_path, "2026-12-08", stores, rows_per_store=5)
     _write_silver_partition(tmp_path, "2026-12-09", stores, rows_per_store=5)
 
-    card = build_dataset_card("zebok/changoradar", tmp_path)
+    card = build_dataset_card("zebok8/changoradar", tmp_path)
     assert "config_name: silver" in card
     assert 'path: "silver/dt=*/products.parquet"' in card
     assert "2026-12-08" in card
     assert "2026-12-09" in card
     assert "**2 días**" in card
-    assert "hf://datasets/zebok/changoradar/silver/dt=2026-12-09/products.parquet" in card
+    assert "hf://datasets/zebok8/changoradar/silver/dt=2026-12-09/products.parquet" in card
 
 
 def test_pull_lakehouse_from_hf_selects_latest_n_days_and_ignores_stray_files(tmp_path: Path) -> None:
@@ -179,7 +179,7 @@ def test_pull_lakehouse_from_hf_selects_latest_n_days_and_ignores_stray_files(tm
         return str(local_dir)
 
     paths = pull_lakehouse_from_hf(
-        "zebok/changoradar",
+        "zebok8/changoradar",
         tmp_path,
         days=2,
         include_gold=True,
@@ -206,7 +206,7 @@ def test_push_lakehouse_daily_uses_strict_allow_patterns(tmp_path: Path) -> None
 
     fake_api = _FakeHfApi()
     summary = push_lakehouse_to_hf(
-        "zebok/changoradar",
+        "zebok8/changoradar",
         tmp_path,
         dt="2026-12-09",
         token="hf_test_token",
@@ -234,7 +234,7 @@ def test_push_lakehouse_backfill_skips_existing_remote_dates_and_batches(tmp_pat
         ]
     )
     summary = push_lakehouse_to_hf(
-        "zebok/changoradar",
+        "zebok8/changoradar",
         tmp_path,
         backfill_all=True,
         include_bronze=False,
@@ -256,7 +256,7 @@ def test_push_lakehouse_requires_token(tmp_path: Path, monkeypatch: pytest.Monke
     _write_silver_partition(tmp_path, "2026-12-09", ["coto"], rows_per_store=2)
 
     with pytest.raises(ValueError, match="HF_TOKEN"):
-        push_lakehouse_to_hf("zebok/changoradar", tmp_path, api=_FakeHfApi())
+        push_lakehouse_to_hf("zebok8/changoradar", tmp_path, api=_FakeHfApi())
 
 
 def test_ping_healthcheck_noop_when_empty() -> None:

@@ -173,7 +173,7 @@ class Settings(BaseSettings):
 
     # Hugging Face Datasets Lakehouse (público, $0)
     hf_dataset_repo: str = Field(
-        default="zebok/changoradar",
+        default="zebok8/changoradar",
         validation_alias=AliasChoices("SCRAPER_HF_DATASET_REPO", "HF_DATASET_REPO"),
     )
     hf_token: str = Field(
