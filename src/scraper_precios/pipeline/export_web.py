@@ -29,6 +29,44 @@ from .cleaning import infer_macro_category
 from .gold import build_price_changes_mart
 from .quality import load_latest_quality_report
 
+CATEGORY_LABELS: dict[str, str] = {
+    "almacen": "Almacén",
+    "desayuno": "Desayuno y Merienda",
+    "bebidas": "Bebidas",
+    "lacteos": "Lácteos y Frescos",
+    "carnes": "Carnes y Pescados",
+    "verduleria": "Frutas y Verduras",
+    "congelados": "Congelados",
+    "limpieza": "Limpieza",
+    "perfumeria": "Perfumería y Farmacia",
+    "bebes": "Bebés y Pañales",
+    "mascotas": "Mascotas",
+    "hogar": "Hogar y Bazar",
+    "electro": "Electro y Tecnología",
+    "textil": "Textil e Indumentaria",
+    "tiempo_libre": "Juguetería, Librería y Aire Libre",
+    "otros": "Otros",
+}
+
+CATEGORY_ORDER: tuple[str, ...] = (
+    "almacen",
+    "lacteos",
+    "desayuno",
+    "bebidas",
+    "carnes",
+    "verduleria",
+    "congelados",
+    "limpieza",
+    "perfumeria",
+    "bebes",
+    "mascotas",
+    "hogar",
+    "electro",
+    "textil",
+    "tiempo_libre",
+    "otros",
+)
+
 
 def _ensure_macro_category(df: pl.DataFrame) -> pl.DataFrame:
     if df.is_empty() or "macro_category" in df.columns:
@@ -311,20 +349,126 @@ def _build_analytics_payload(
     }
 
 
+def _build_partitioned_catalog(
+    full_catalog: dict[str, Any],
+    *,
+    featured_limit: int = 80,
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]], dict[str, Any]]:
+    """Particiona el catálogo completo por macro-categoría + índice compacto de búsqueda.
+
+    Reduce la descarga inicial en 4G de >6 MB a ~80 KB (`catalog-index.json`)
+    permitiendo cargar rubros bajo demanda (`categories/<slug>.json`) y buscar
+    sobre el 100% del catálogo con `search-index.json`.
+    """
+    meta = dict(full_catalog.get("meta", {}))
+    all_items: list[dict[str, Any]] = list(full_catalog.get("items", []))
+    latest_dt = meta.get("latest_dt") or get_current_date_partition()
+
+    by_cat: dict[str, list[dict[str, Any]]] = {}
+    search_items: list[dict[str, Any]] = []
+
+    for item in all_items:
+        cat_slug = str(item.get("cat") or "otros").strip().lower() or "otros"
+        by_cat.setdefault(cat_slug, []).append(item)
+
+        compact_prices = {
+            st_key: st_val["p"]
+            for st_key, st_val in (item.get("s") or {}).items()
+            if isinstance(st_val, dict) and "p" in st_val
+        }
+        search_entry: dict[str, Any] = {
+            "id": item["id"],
+            "name": item["name"],
+            "brand": item.get("brand") or "",
+            "cat": cat_slug,
+            "u": item.get("u") or "$/item",
+            "up": item.get("up"),
+            "min": item["min"],
+            "max": item["max"],
+            "sp": item.get("sp", 0.0),
+            "disc": item.get("disc", 0.0),
+            "best": item["best"],
+            "n": item["n"],
+            "s": compact_prices,
+        }
+        if item.get("hp"):
+            search_entry["hp"] = True
+        if item.get("ean"):
+            search_entry["ean"] = item["ean"]
+        search_items.append(search_entry)
+
+    ordered_slugs = [s for s in CATEGORY_ORDER if s in by_cat] + sorted(
+        s for s in by_cat if s not in CATEGORY_ORDER
+    )
+
+    category_payloads: dict[str, dict[str, Any]] = {}
+    categories_meta: list[dict[str, Any]] = []
+    for slug in ordered_slugs:
+        cat_items = by_cat[slug]
+        label = CATEGORY_LABELS.get(slug, slug.title())
+        payload = {
+            "slug": slug,
+            "label": label,
+            "latest_dt": latest_dt,
+            "count": len(cat_items),
+            "items": cat_items,
+        }
+        category_payloads[slug] = payload
+        cross_count = sum(1 for it in cat_items if int(it.get("n", 0)) >= 2)
+        deals_count = sum(1 for it in cat_items if float(it.get("disc", 0.0)) > 0 or it.get("hp"))
+        categories_meta.append(
+            {
+                "slug": slug,
+                "label": label,
+                "count": len(cat_items),
+                "cross_store_count": cross_count,
+                "deals_count": deals_count,
+                "file": f"categories/{slug}.json",
+            }
+        )
+
+    # Destacados iniciales: priorizar ítems comparables con imagen y mayor brecha/descuento
+    featured_pool = [it for it in all_items if int(it.get("n", 0)) >= 2] or all_items
+    featured_items = featured_pool[:featured_limit]
+
+    index_payload: dict[str, Any] = {
+        "schema_version": 2,
+        "meta": meta,
+        "categories": categories_meta,
+        "featured": featured_items,
+    }
+    search_index_payload: dict[str, Any] = {
+        "schema_version": 2,
+        "latest_dt": latest_dt,
+        "total_items": len(search_items),
+        "items": search_items,
+    }
+    return index_payload, category_payloads, search_index_payload
+
+
 def export_web_bundle(
     base_dir: Path,
     web_dir: Path,
     *,
     max_items: int = 8000,
+    partitioned_max_items: int = 150_000,
+    include_legacy_catalog: bool = True,
 ) -> dict[str, Path]:
-    """Exporta el bundle estático completo en `{web_dir}/data/`."""
+    """Exporta el bundle estático completo en `{web_dir}/data/` (particionado v2 + compatibilidad)."""
     data_out = web_dir / "data"
-    data_out.mkdir(parents=True, exist_ok=True)
+    categories_out = data_out / "categories"
+    categories_out.mkdir(parents=True, exist_ok=True)
 
     active_df, store_freshness = load_active_silver_with_freshness(base_dir, max_days=7)
     all_silver_df = load_all_silver(base_dir, max_days=30)
 
-    catalog_payload = _build_compact_catalog(active_df, store_freshness, max_items=max_items)
+    full_catalog_payload = _build_compact_catalog(
+        active_df, store_freshness, max_items=max(max_items, partitioned_max_items)
+    )
+    index_payload, category_payloads, search_index_payload = _build_partitioned_catalog(
+        full_catalog_payload
+    )
+
     analytics_payload = _build_analytics_payload(base_dir, active_df, all_silver_df)
     quality_payload = load_latest_quality_report(base_dir)
 
@@ -339,13 +483,38 @@ def export_web_bundle(
     else:
         quality_payload.setdefault("run_history", [])
 
-    catalog_path = data_out / "catalog.json"
+    # Limpiar archivos de categoría obsoletos antes de escribir los vigentes
+    for old_file in categories_out.glob("*.json"):
+        if old_file.stem not in category_payloads:
+            old_file.unlink(missing_ok=True)
+
+    exported: dict[str, Path] = {}
+
+    # Escribir particiones por categoría y registrar tamaño exacto en KB dentro del índice
+    cat_sizes: dict[str, float] = {}
+    for slug, cat_payload in category_payloads.items():
+        cat_path = categories_out / f"{slug}.json"
+        cat_path.write_text(
+            json.dumps(cat_payload, ensure_ascii=False, separators=(",", ":"), default=str),
+            encoding="utf-8",
+        )
+        cat_sizes[slug] = round(cat_path.stat().st_size / 1024, 1)
+        exported[f"categories/{slug}"] = cat_path
+
+    for cat_meta in index_payload["categories"]:
+        cat_meta["size_kb"] = cat_sizes.get(cat_meta["slug"], 0.0)
+
+    catalog_index_path = data_out / "catalog-index.json"
+    search_index_path = data_out / "search-index.json"
     analytics_path = data_out / "analytics.json"
     quality_path = data_out / "quality.json"
 
-    # Compact JSON (separators sin espacios innecesarios) para descarga mínima en 4G
-    catalog_path.write_text(
-        json.dumps(catalog_payload, ensure_ascii=False, separators=(",", ":"), default=str),
+    catalog_index_path.write_text(
+        json.dumps(index_payload, ensure_ascii=False, separators=(",", ":"), default=str),
+        encoding="utf-8",
+    )
+    search_index_path.write_text(
+        json.dumps(search_index_payload, ensure_ascii=False, separators=(",", ":"), default=str),
         encoding="utf-8",
     )
     analytics_path.write_text(
@@ -357,14 +526,33 @@ def export_web_bundle(
         encoding="utf-8",
     )
 
+    exported["catalog-index"] = catalog_index_path
+    exported["search-index"] = search_index_path
+    exported["analytics"] = analytics_path
+    exported["quality"] = quality_path
+
+    if include_legacy_catalog:
+        legacy_items = full_catalog_payload["items"][:max_items]
+        legacy_payload = {
+            "meta": {
+                **full_catalog_payload["meta"],
+                "total_items": len(legacy_items),
+                "cross_store_items": sum(1 for it in legacy_items if int(it.get("n", 0)) >= 2),
+            },
+            "items": legacy_items,
+        }
+        catalog_path = data_out / "catalog.json"
+        catalog_path.write_text(
+            json.dumps(legacy_payload, ensure_ascii=False, separators=(",", ":"), default=str),
+            encoding="utf-8",
+        )
+        exported["catalog"] = catalog_path
+
     logger.success(
-        "[Export Web] Bundle estático generado en {} ({} productos, {:.1f} KB catalog.json)",
+        "[Export Web] Bundle v2 generado en {} ({} productos en {} categorías, {:.1f} KB catalog-index.json)",
         data_out,
-        catalog_payload["meta"]["total_items"],
-        catalog_path.stat().st_size / 1024,
+        index_payload["meta"]["total_items"],
+        len(category_payloads),
+        catalog_index_path.stat().st_size / 1024,
     )
-    return {
-        "catalog": catalog_path,
-        "analytics": analytics_path,
-        "quality": quality_path,
-    }
+    return exported

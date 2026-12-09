@@ -1,4 +1,4 @@
-name: CI — Lint, Tests, SQL & IaC
+name: CI — Python, Frontend, SQL & IaC
 
 on:
   push:
@@ -40,12 +40,43 @@ jobs:
           uv run scraper quality-gate --demo --min-fresh-stores 4 --min-rows 100
           uv run scraper hf card --demo >/dev/null
 
-      - name: Smoke test static PWA bundle export
+      - name: Smoke test partitioned PWA v2 bundle export
         run: |
-          uv run scraper export-web --demo
-          test -s web/data/catalog.json
-          test -s web/data/analytics.json
-          test -s web/data/quality.json
+          uv run scraper export-web --demo --web-dir frontend/public --no-legacy-catalog
+          test -s frontend/public/data/catalog-index.json
+          test -s frontend/public/data/search-index.json
+          test -s frontend/public/data/analytics.json
+          test -s frontend/public/data/quality.json
+
+  frontend:
+    name: Frontend · React 19 · TanStack · Tremor · Vite PWA
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build production PWA & TypeScript check
+        working-directory: frontend
+        run: npm run build
+
+      - name: Verify SPA fallback & PWA artifacts
+        run: |
+          test -s frontend/dist/index.html
+          test -s frontend/dist/404.html
+          test -s frontend/dist/sw.js
+          test -s frontend/dist/manifest.webmanifest
 
   terraform:
     name: Terraform Format Check

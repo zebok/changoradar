@@ -7,17 +7,21 @@ from scraper_precios.taxonomy import (
 
 
 def test_canonical_categories():
-    """Valida la lista de categorías canónicas FMCG."""
-    assert "almacen" in CANONICAL_CATEGORIES
-    assert "bebidas" in CANONICAL_CATEGORIES
-    assert "lacteos_frescos" in CANONICAL_CATEGORIES
-    assert "limpieza" in CANONICAL_CATEGORIES
-    assert "perfumeria" in CANONICAL_CATEGORIES
-    # Validar que NO contenga categorías excluidas solicitadas por el usuario
-    assert "mascotas" not in CANONICAL_CATEGORIES
-    assert "bebe" not in CANONICAL_CATEGORIES
-    assert "electro" not in CANONICAL_CATEGORIES
-    assert "hogar" not in CANONICAL_CATEGORIES
+    """Valida la lista completa de categorías canónicas de hipermercado."""
+    for expected in (
+        "almacen",
+        "bebidas",
+        "lacteos_frescos",
+        "limpieza",
+        "perfumeria",
+        "bebes",
+        "mascotas",
+        "hogar",
+        "electro",
+        "textil",
+        "tiempo_libre",
+    ):
+        assert expected in CANONICAL_CATEGORIES
 
 
 def test_store_category_mappings():

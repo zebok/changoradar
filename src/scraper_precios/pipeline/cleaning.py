@@ -25,6 +25,52 @@ from ..models import (
 
 # Reglas determinísticas para clasificar macro-categorías unificadas entre las 6 cadenas
 MACRO_CATEGORY_RULES: list[tuple[str, list[str]]] = [
+    ("bebes", [
+        "mundo bebe", "mundo bebé", "bebes y ninos", "bebés y niños", "bebes y panales",
+        "bebés y pañales", "panal", "pañal", "pampers", "huggies", "babysec", "estrella baby",
+        "mamadera", "chupete", "toallitas humedas", "toallitas húmedas", "cuidado del bebe",
+        "cuidado del bebé", "formula infantil", "fórmula infantil", "nutrilon", "sancor bebe",
+        "nestogeno", "papilla", "cochecito", "practicuna",
+    ]),
+    ("mascotas", [
+        "mascota", "alimento para perro", "alimento para gato", "alimento perro",
+        "alimento gato", "alimento balanceado", "piedras sanitarias", "piedritas sanitarias",
+        "arena sanitaria", "pedigree", "dog chow", "cat chow", "whiskas", "purina",
+        "dogui", "gati", "sabrositos", "vitalcan", "royal canin", "excellent perro",
+        "excellent gato", "collar perro", "correa perro",
+    ]),
+    ("electro", [
+        "electro", "tecnologia", "tecnología", "televisor", "smart tv", "heladera",
+        "freezer", "lavarropa", "secarropa", "microondas", "aire acondicionado",
+        "ventilador", "caloventor", "estufa electrica", "pava electrica", "pava eléctrica",
+        "cafetera", "licuadora", "tostadora", "batidora", "freidora de aire", "air fryer",
+        "aspiradora", "plancha a vapor", "celular", "smartphone", "notebook", "tablet",
+        "auricular", "parlante", "impresora", "monitor", "termotanque", "calefon",
+        "cocina a gas", "anafe", "horno electrico", "horno eléctrico", "playstation",
+    ]),
+    ("tiempo_libre", [
+        "jugueteria", "juguetería", "libreria", "librería", "aire libre", "tiempo libre",
+        "camping", "pileta", "pelopincho", "bicicleta", "monopatin", "monopatín",
+        "pelota", "muneca", "muñeca", "juguete", "rompecabezas", "cuaderno", "carpeta",
+        "mochila escolar", "lapicera", "marcador", "resma", "reposera", "sombrilla",
+        "conservadora", "parrilla", "carbon vegetal",
+    ]),
+    ("textil", [
+        "indumentaria", "textil", "calzado", "zapatilla", "ojota", "remera", "pantalon",
+        "pantalón", "medias ", "boxer", "bóxer", "campera", "buzo", "sabana", "sábana",
+        "acolchado", "frazada", "almohada", "toallon", "toallón", "toalla ", "cortina",
+        "mantel ", "repasador", "alfombra",
+    ]),
+    ("hogar", [
+        "hogar", "bazar", "ferreteria", "ferretería", "automotor", "jardineria",
+        "jardinería", "decoracion", "decoración", "mueble", "iluminacion", "iluminación",
+        "lampara led", "lámpara led", "foco led", "pila alcalina", "pilas aa", "pilas aaa",
+        "sarten", "sartén", "cacerola", "olla ", "fuente de vidrio", "tupper", "hermetico",
+        "hermético", "vaso de vidrio", "copa ", "plato ", "cubierto", "termo stanley",
+        "termo lumilagro", "mate ", "bombilla", "percha", "tendedero", "balde", "escoba",
+        "secador de piso", "herramienta", "taladro", "destornillador", "pintura latex",
+        "neumatico", "neumático", "aceite motor",
+    ]),
     ("limpieza", [
         "limpieza", "detergente", "lavandina", "suavizante", "lavavajilla", "limpiador",
         "desinfectante", "insecticida", "rollo de cocina", "papel de cocina", "esponja",
@@ -32,25 +78,25 @@ MACRO_CATEGORY_RULES: list[tuple[str, list[str]]] = [
         "jabon para ropa", "jabon en polvo",
     ]),
     ("perfumeria", [
-        "perfumeria", "shampoo", "acondicionador", "desodorante", "antitranspirante",
-        "pasta dental", "dentifrico", "cepillo dental", "papel higienico", "toallita",
-        "protector diario", "afeitado", "crema corporal", "crema facial", "jabon de tocador",
-        "jabon tocador", "panal", "pañal", "higiene", "colgate", "dove",
+        "perfumeria", "perfumería", "farmacia", "shampoo", "acondicionador", "desodorante",
+        "antitranspirante", "pasta dental", "dentifrico", "cepillo dental", "papel higienico",
+        "papel higiénico", "toallita", "protector diario", "afeitado", "crema corporal",
+        "crema facial", "jabon de tocador", "jabon tocador", "higiene", "colgate", "dove",
     ]),
     ("congelados", [
         "congelad", "hamburguesa", "milanesa", "papas noisette", "papas fritas congel",
         "helado", "nugget", "patitas", "rebozado", "pizza congel",
     ]),
     ("carnes", [
-        "carniceria", "carne", "pollo", "pescado", "cerdo", "vacuna", "roast beef",
-        "entrana", "entraña", "pata muslo", "bife", "asado", "picada", "lomo",
-        "nalga", "cuadril", "merluza", "peceto", "vacio", "matambre",
+        "carniceria", "carnicería", "carne", "pollo", "pescado", "cerdo", "vacuna",
+        "roast beef", "entrana", "entraña", "pata muslo", "bife", "asado", "picada",
+        "lomo", "nalga", "cuadril", "merluza", "peceto", "vacio", "vacío", "matambre",
     ]),
     ("verduleria", [
-        "frutas y verduras", "verduleria", "fruta", "verdura", "papa negra", "papa blanca",
-        "batata", "cebolla", "morron", "morrón", "tomate redondo", "tomate perita",
-        "lechuga", "banana", "manzana", "naranja", "mandarina", "pomelo", "limon",
-        "zanahoria", "zapallo", "palta",
+        "frutas y verduras", "verduleria", "verdulería", "fruta", "verdura", "papa negra",
+        "papa blanca", "batata", "cebolla", "morron", "morrón", "tomate redondo",
+        "tomate perita", "lechuga", "banana", "manzana", "naranja", "mandarina", "pomelo",
+        "limon", "limón", "zanahoria", "zapallo", "palta",
     ]),
     ("lacteos", [
         "lacteo", "lácteo", "leche", "queso", "yogur", "manteca", "crema de leche",
@@ -61,7 +107,7 @@ MACRO_CATEGORY_RULES: list[tuple[str, list[str]]] = [
         "desayuno", "yerba", "cafe", "café", "saquito", "te negro", "te verde",
         "infusion", "infusión", "cacao", "mermelada", "tostada", "galletita",
         "bizcochito", "budin", "budín", "magdalena", "cereal", "avena", "alfajor",
-        "chocolate", "pan lactal", "pan artesano", "pan brioche", "panaderia",
+        "chocolate", "pan lactal", "pan artesano", "pan brioche", "panaderia", "panadería",
     ]),
     ("bebidas", [
         "bebida", "gaseosa", "cola", "agua mineral", "agua sin gas", "agua con gas",

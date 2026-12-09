@@ -24,6 +24,10 @@ data/favorites.json
 
 # Bundle JSON generado en tiempo de build/deploy (se regenera con `scraper export-web`)
 web/data/*.json
+web/data/categories/
+frontend/public/data/
+frontend/node_modules/
+frontend/dist/
 
 # Tooling & test caches
 .pytest_cache/

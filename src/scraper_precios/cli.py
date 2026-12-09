@@ -285,11 +285,16 @@ def handle_query_command(args: argparse.Namespace) -> None:
 #  Comando: EXPORT-WEB
 # ──────────────────────────────────────────────────────────────
 def handle_export_web_command(args: argparse.Namespace) -> None:
-    """Exporta los bundles JSON compactos para la PWA estática (GitHub Pages)."""
+    """Exporta los bundles JSON compactos y particionados para la PWA estática (GitHub Pages)."""
     settings = Settings()
     data_dir = _resolve_data_dir(args)
     web_dir = Path(args.web_dir or settings.web_dir)
-    paths = export_web_bundle(data_dir, web_dir, max_items=args.max_items)
+    paths = export_web_bundle(
+        data_dir,
+        web_dir,
+        max_items=args.max_items,
+        include_legacy_catalog=not getattr(args, "no_legacy_catalog", False),
+    )
     for name, path in paths.items():
         size_kb = path.stat().st_size / 1024
         console.print(f"[green]✔ {name}.json[/green] → {path} ([bold]{size_kb:.1f} KB[/bold])")
@@ -648,11 +653,16 @@ def main() -> None:
     query_p.add_argument("--limit", type=int, default=25)
 
     # export-web
-    export_p = subparsers.add_parser("export-web", help="Genera los JSON estáticos para la PWA / GitHub Pages")
+    export_p = subparsers.add_parser("export-web", help="Genera los JSON estáticos particionados para la PWA")
     export_p.add_argument("--data-dir", type=str, default=None)
     export_p.add_argument("--web-dir", type=str, default=None)
     export_p.add_argument("--demo", action="store_true")
     export_p.add_argument("--max-items", type=int, default=8000)
+    export_p.add_argument(
+        "--no-legacy-catalog",
+        action="store_true",
+        help="Omitir el archivo monolítico catalog.json (usar solo particiones v2 por categoría)",
+    )
 
     # quality-gate
     qg_p = subparsers.add_parser("quality-gate", help="Ejecuta el Quality Gate fail-closed previo a publicación")

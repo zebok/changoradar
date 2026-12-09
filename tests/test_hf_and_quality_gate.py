@@ -282,3 +282,31 @@ def test_quality_gate_to_dict_serializable(tmp_path: Path) -> None:
     res = evaluate_quality_gate(tmp_path, min_fresh_stores=4, min_active_rows=10)
     serialized = json.dumps(res.to_dict())
     assert '"passed": true' in serialized
+
+
+def test_export_web_bundle_generates_partitioned_v2_catalog(tmp_path: Path) -> None:
+    from scraper_precios.pipeline.export_web import export_web_bundle
+
+    demo_dir = Path("data/demo")
+    out_dir = tmp_path / "web_out"
+    paths = export_web_bundle(demo_dir, out_dir, include_legacy_catalog=False)
+
+    assert "catalog-index" in paths
+    assert "search-index" in paths
+    assert "analytics" in paths
+    assert "quality" in paths
+    assert "catalog" not in paths
+
+    idx = json.loads((out_dir / "data" / "catalog-index.json").read_text(encoding="utf-8"))
+    assert idx["schema_version"] == 2
+    assert len(idx["categories"]) >= 1
+    assert len(idx["featured"]) >= 1
+    for cat in idx["categories"]:
+        cat_file = out_dir / "data" / cat["file"]
+        assert cat_file.exists()
+        cat_data = json.loads(cat_file.read_text(encoding="utf-8"))
+        assert cat_data["count"] == cat["count"]
+        assert len(cat_data["items"]) == cat["count"]
+
+    search_idx = json.loads((out_dir / "data" / "search-index.json").read_text(encoding="utf-8"))
+    assert search_idx["total_items"] == idx["meta"]["total_items"]

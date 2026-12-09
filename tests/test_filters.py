@@ -47,17 +47,18 @@ def create_sample_record(
 
 
 def test_is_valid_price():
-    """Valida los límites económicos de sanidad en ARS."""
+    """Valida los límites económicos de sanidad en ARS (incluyendo Electro/Hogar hasta $10M)."""
     assert not is_valid_price(0.0)
     assert not is_valid_price(0.05)
     assert not is_valid_price(49.99)
     assert not is_valid_price(None)
-    assert not is_valid_price(500_001.0)
+    assert not is_valid_price(10_000_001.0)
     assert not is_valid_price(45_000_000.0)
 
     assert is_valid_price(50.0)
     assert is_valid_price(1500.0)
-    assert is_valid_price(500_000.0)
+    assert is_valid_price(1_850_000.0)
+    assert is_valid_price(10_000_000.0)
     assert is_valid_price(Decimal("3450.50"))
 
 
@@ -80,7 +81,7 @@ def test_classify_rejection_reason():
     assert classify_rejection_reason("Leche", 1500.0, available=False) == "out_of_stock"
     assert classify_rejection_reason("Leche", 1500.0, available=True, available_quantity=0) == "out_of_stock"
     assert classify_rejection_reason("Leche", 0.15, available=True) == "price_out_of_bounds"
-    assert classify_rejection_reason("Leche", 800_000.0, available=True) == "price_out_of_bounds"
+    assert classify_rejection_reason("Leche", 15_000_000.0, available=True) == "price_out_of_bounds"
     assert classify_rejection_reason("Leche", 1500.0, available=True, ean="0000000000000") == "dummy_ean"
     assert classify_rejection_reason("Tester Crema Nivea", 1500.0, available=True) == "non_retail"
     assert classify_rejection_reason("Arroz Lucchetti 1 kg", Decimal("2850"), available=True, ean="7790070123456") is None

@@ -22,7 +22,9 @@ from decimal import Decimal
 #  1. Umbrales de Sanidad Económica (ARS)
 # ──────────────────────────────────────────────────────────────
 MIN_PRICE_SANITY_ARS: float = 50.0
-MAX_PRICE_SANITY_ARS: float = 500_000.0
+# Permite electrodomésticos y tecnología reales en ARS (heladeras, TVs, aires)
+# descartando precios corruptos en centavos/billones.
+MAX_PRICE_SANITY_ARS: float = 10_000_000.0
 
 # Ratio máximo permitido entre el súper más caro y el más barato para un mismo EAN.
 # Evita emparejamientos espurios (ej. sachet individual vs pack x 24 con mismo EAN).

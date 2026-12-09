@@ -22,11 +22,45 @@ from .vtex import is_retryable_error
 
 GROUP_ID_TO_CATEGORY: dict[str, str] = {
     "catv00001254": "Almacén",
+    "catv00003530": "Panadería",
     "catv00001255": "Lácteos y Frescos",
+    "catv00001295": "Lácteos",
+    "catv00003769": "Quesos",
+    "catv00001299": "Fiambres",
+    "catv00001297": "Pastas Frescas",
+    "catv00001464": "Huevos",
+    "catv00001298": "Comidas Elaboradas",
+    "catv00001292": "Carnicería",
+    "catv00001462": "Aves",
+    "catv00001293": "Pescadería",
+    "catv00003285": "Frutas y Verduras",
     "catv00001256": "Bebidas",
     "catv00001257": "Perfumería",
+    "catv00001309": "Farmacia",
     "catv00001258": "Limpieza",
     "catv00001296": "Congelados",
+    "catv00003485": "Bebés y Pañales",
+    "catv00001313": "Bebés y Pañales",
+    "catv00002976": "Bebés y Pañales",
+    "catv00004793": "Bebés y Pañales",
+    "catv00006878": "Mascotas",
+    "catv00005757": "Hogar y Bazar",
+    "catv00005764": "Hogar y Bazar",
+    "catv00001362": "Hogar y Bazar",
+    "catv00006489": "Hogar y Ferretería",
+    "catv00002118": "Hogar y Decoración",
+    "catv00001366": "Hogar y Jardinería",
+    "catv00006396": "Hogar y Muebles",
+    "catv00006487": "Hogar y Automotor",
+    "catv00001990": "Electro y Tecnología",
+    "catv00005749": "Textil e Indumentaria",
+    "catv00004938": "Textil e Indumentaria",
+    "catv00004929": "Textil e Indumentaria",
+    "catv00001353": "Textil y Calzado",
+    "catv00005401": "Textil e Indumentaria",
+    "catv00004335": "Juguetería y Librería",
+    "catv00002398": "Juguetería y Librería",
+    "catv00001261": "Aire Libre y Deportes",
 }
 
 
@@ -38,6 +72,7 @@ class CotoExtractor(BaseExtractor):
     BROWSE_GROUP_ENDPOINT = "https://ac.cnstrc.com/browse/group_id/"
     ORIGIN = "https://www.cotodigital3.com.ar"
     RESULTS_PER_PAGE = 24
+    MAX_EXHAUSTIVE_PAGES = 100
 
     def __init__(
         self,

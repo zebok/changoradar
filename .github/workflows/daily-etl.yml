@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Modo ('fmcg' completo, 'publish_hf' solo Pages desde HF, 'basket' o 'demo')"
+        description: "Modo ('fmcg' hipermercado completo, 'publish_hf' solo Pages desde HF, 'basket' o 'demo')"
         required: false
         default: "fmcg"
         type: choice
@@ -17,7 +17,7 @@ on:
           - basket
           - demo
       pages:
-        description: "Páginas por categoría/búsqueda (0 = catálogo FMCG exhaustivo)"
+        description: "Páginas por categoría/búsqueda (0 = catálogo exhaustivo)"
         required: false
         default: "0"
         type: string
@@ -43,9 +43,9 @@ concurrency:
 
 jobs:
   etl_and_build:
-    name: Extract FMCG, Quality Gate, HF Lakehouse & Build PWA
+    name: Extract Hypermarket, Quality Gate, HF Lakehouse & Build PWA
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
 
     steps:
       - name: Ping Healthchecks (start)
@@ -69,6 +69,13 @@ jobs:
           uv python install 3.12
           uv sync
 
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
       - name: Restore local speed cache (optional accelerator)
         uses: actions/cache@v6
         with:
@@ -88,23 +95,25 @@ jobs:
           uv run scraper hf pull --repo "$HF_DATASET_REPO" --days 35 || \
             echo "::warning::No se pudo descargar historial previo desde Hugging Face; continuando con caché local."
 
-      - name: Run unified ETL pipeline or export from HF
+      - name: Run unified ETL pipeline & export partitioned v2 data
         env:
           ETL_MODE: ${{ inputs.mode || 'fmcg' }}
           ETL_PAGES: ${{ inputs.pages || '0' }}
         run: |
           if [ "$ETL_MODE" = "demo" ]; then
-            echo "Generando bundle desde dataset demo..."
-            uv run scraper export-web --demo
+            echo "Generando bundle particionado desde dataset demo..."
+            uv run scraper export-web --demo --web-dir frontend/public --no-legacy-catalog
           elif [ "$ETL_MODE" = "publish_hf" ]; then
-            echo "Exportando bundle PWA directo desde snapshots de Hugging Face..."
-            uv run scraper export-web
+            echo "Exportando bundle particionado v2 directo desde Hugging Face..."
+            uv run scraper export-web --web-dir frontend/public --no-legacy-catalog
           elif [ "$ETL_MODE" = "basket" ]; then
             PAGES="${ETL_PAGES}"
             if [ "$PAGES" = "0" ]; then PAGES="2"; fi
-            uv run scraper extract --stores all --basket extended --pages "$PAGES" --export-web
+            uv run scraper extract --stores all --basket extended --pages "$PAGES"
+            uv run scraper export-web --web-dir frontend/public --no-legacy-catalog
           else
-            uv run scraper extract --stores all --fmcg --pages "$ETL_PAGES" --export-web
+            uv run scraper extract --stores all --fmcg --pages "$ETL_PAGES"
+            uv run scraper export-web --web-dir frontend/public --no-legacy-catalog
           fi
 
       - name: Quality Gate (fail-closed before publishing)
@@ -130,12 +139,22 @@ jobs:
             uv run scraper hf push --repo "$HF_DATASET_REPO"
           fi
 
-      - name: Verify exported PWA bundle
+      - name: Build ChangoRadar React + TanStack + Tremor PWA
+        working-directory: frontend
         run: |
-          ls -lh web/data/
-          test -s web/data/catalog.json
-          test -s web/data/analytics.json
-          test -s web/data/quality.json
+          npm ci
+          npm run build
+
+      - name: Verify built PWA & partitioned v2 data
+        run: |
+          ls -lh frontend/dist/ frontend/dist/data/ frontend/dist/data/categories/
+          test -s frontend/dist/index.html
+          test -s frontend/dist/404.html
+          test -s frontend/dist/sw.js
+          test -s frontend/dist/data/catalog-index.json
+          test -s frontend/dist/data/search-index.json
+          test -s frontend/dist/data/analytics.json
+          test -s frontend/dist/data/quality.json
 
       - name: Setup Pages
         uses: actions/configure-pages@v6
@@ -143,7 +162,7 @@ jobs:
       - name: Upload static PWA artifact
         uses: actions/upload-pages-artifact@v5
         with:
-          path: web
+          path: frontend/dist
 
       - name: Ping Healthchecks (fail)
         if: ${{ failure() }}

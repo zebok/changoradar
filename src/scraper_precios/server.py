@@ -51,7 +51,11 @@ from .favorites import (
     toggle_favorite,
 )
 from .pipeline.cross_store import get_top_discounts, match_products_cross_store
-from .pipeline.export_web import _build_analytics_payload, _build_compact_catalog
+from .pipeline.export_web import (
+    _build_analytics_payload,
+    _build_compact_catalog,
+    _build_partitioned_catalog,
+)
 from .pipeline.quality import load_latest_quality_report
 from .pipeline.runner import run_etl_pipeline
 from .query_engine import (
@@ -287,6 +291,25 @@ async def health_check() -> dict[str, Any]:
     }
 
 
+def _get_cached_partitioned_catalog() -> tuple[dict[str, Any], dict[str, dict[str, Any]], dict[str, Any]]:
+    settings = Settings()
+    data_dir = Path(settings.data_dir)
+    cache_key = (str(data_dir.resolve()), get_silver_mtime(data_dir))
+    cached = _BUNDLE_CACHE.get("_partitioned")
+    if cached and cached[0] == cache_key:
+        p = cached[1]
+        return p["index"], p["categories"], p["search"]
+
+    active_df, freshness = load_active_silver_with_freshness(data_dir, max_days=settings.carry_forward_max_days)
+    full_catalog = _build_compact_catalog(active_df, freshness, max_items=150_000)
+    index_payload, category_payloads, search_payload = _build_partitioned_catalog(full_catalog)
+    _BUNDLE_CACHE["_partitioned"] = (
+        cache_key,
+        {"index": index_payload, "categories": category_payloads, "search": search_payload},
+    )
+    return index_payload, category_payloads, search_payload
+
+
 def _get_cached_bundle(kind: str) -> dict[str, Any]:
     settings = Settings()
     data_dir = Path(settings.data_dir)
@@ -298,6 +321,10 @@ def _get_cached_bundle(kind: str) -> dict[str, Any]:
     if kind == "catalog":
         active_df, freshness = load_active_silver_with_freshness(data_dir, max_days=settings.carry_forward_max_days)
         payload = _build_compact_catalog(active_df, freshness)
+    elif kind == "catalog-index":
+        payload, _, _ = _get_cached_partitioned_catalog()
+    elif kind == "search-index":
+        _, _, payload = _get_cached_partitioned_catalog()
     elif kind == "analytics":
         active_df, _ = load_active_silver_with_freshness(data_dir, max_days=settings.carry_forward_max_days)
         all_df = load_all_silver(data_dir, max_days=30)
@@ -309,10 +336,19 @@ def _get_cached_bundle(kind: str) -> dict[str, Any]:
     return payload
 
 
+@app.get("/data/categories/{slug}.json", include_in_schema=False)
+def serve_live_category_bundle(slug: str) -> JSONResponse:
+    """Sirve la partición JSON de una macro-categoría puntual al vuelo."""
+    _, categories, _ = _get_cached_partitioned_catalog()
+    if slug not in categories:
+        raise HTTPException(status_code=404, detail=f"Categoría '{slug}' no encontrada")
+    return JSONResponse(categories[slug])
+
+
 @app.get("/data/{bundle_name}.json", include_in_schema=False)
 def serve_live_web_bundle(bundle_name: str) -> JSONResponse:
-    """Sirve `catalog.json`, `analytics.json` y `quality.json` al vuelo desde el Lakehouse activo."""
-    if bundle_name not in {"catalog", "analytics", "quality"}:
+    """Sirve `catalog.json`, `catalog-index.json`, `search-index.json`, `analytics.json` y `quality.json`."""
+    if bundle_name not in {"catalog", "catalog-index", "search-index", "analytics", "quality"}:
         raise HTTPException(status_code=404, detail="Bundle no encontrado")
     return JSONResponse(_get_cached_bundle(bundle_name))
 
