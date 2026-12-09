@@ -187,6 +187,12 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("SCRAPER_HEALTHCHECKS_PING_URL", "HEALTHCHECKS_PING_URL"),
     )
 
+    # Supabase Postgres (Fase 1+ — Catalog + SCD Type 2 + RPCs)
+    supabase_db_url: str = Field(
+        default="",
+        validation_alias=AliasChoices("SCRAPER_SUPABASE_DB_URL", "SUPABASE_DB_URL", "DATABASE_URL"),
+    )
+
     @field_validator("enabled_stores", mode="after")
     @classmethod
     def _normalize_stores(cls, v: list[str] | str) -> list[str]:

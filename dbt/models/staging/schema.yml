@@ -1,0 +1,42 @@
+version: 2
+
+models:
+  - name: stg_silver_products
+    description: "Capa staging deduplicada por (dt, store, product_id) con esquema unificado y detección de EAN GS1 2x."
+    columns:
+      - name: dt
+        description: "Fecha de partición del snapshot."
+        tests:
+          - not_null
+      - name: store
+        description: "Cadena de supermercado normalizada."
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["carrefour", "coto", "dia", "disco", "jumbo", "vea"]
+      - name: product_id
+        description: "Identificador del producto dentro de la cadena."
+        tests:
+          - not_null
+      - name: product_key
+        description: "Clave estable del producto (ean:<ean> o sku:<store>:<id>)."
+        tests:
+          - not_null
+      - name: price
+        description: "Precio vigente en ARS."
+        tests:
+          - not_null
+
+  - name: stg_active_silver
+    description: "Último snapshot vigente por cadena con política de carry-forward hasta 7 días."
+    columns:
+      - name: store
+        tests:
+          - not_null
+      - name: product_id
+        tests:
+          - not_null
+      - name: freshness_age_days
+        tests:
+          - not_null

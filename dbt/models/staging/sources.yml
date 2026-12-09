@@ -1,0 +1,10 @@
+version: 2
+
+sources:
+  - name: lakehouse
+    description: "Capa Silver particionada por fecha (Hive dt=YYYY-MM-DD) del Lakehouse Parquet de ChangoRadar."
+    tables:
+      - name: silver_products
+        description: "Snapshots diarios de productos limpios y normalizados de las 6 cadenas argentinas."
+        meta:
+          external_location: "read_parquet('{{ env_var(\"LAKEHOUSE_DIR\", \"data/demo\") }}/silver/dt=*/products.parquet', hive_partitioning=true, union_by_name=true)"

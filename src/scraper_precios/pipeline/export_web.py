@@ -26,6 +26,7 @@ from ..storage.parquet import (
     load_all_silver,
 )
 from .cleaning import infer_macro_category
+from .entity_resolution import resolve_entities
 from .gold import build_price_changes_mart
 from .quality import load_latest_quality_report
 
@@ -82,8 +83,9 @@ def _build_compact_catalog(
     active_df: pl.DataFrame,
     store_freshness: dict[str, dict[str, Any]],
     max_items: int = 8000,
+    verified_pairs_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Genera un catálogo agrupado por EAN (y fallback por producto) ultra compacto."""
+    """Genera un catálogo agrupado por EAN + Entity Resolution v1 ultra compacto."""
     latest_dt = max(
         (info["last_dt"] for info in store_freshness.values() if info.get("last_dt")),
         default=get_current_date_partition(),
@@ -111,11 +113,14 @@ def _build_compact_catalog(
     if "promo_label" not in df.columns:
         df = df.with_columns(pl.lit(None, dtype=pl.Utf8).alias("promo_label"))
 
-    # Clave de agrupación: EAN válido si existe; sino clave única de tienda+producto
+    # Aplicar Entity Resolution v1 (conserva EAN estándar y resuelve GS1 2x / sin EAN)
+    df, er_report = resolve_entities(df, verified_pairs_path=verified_pairs_path)
     df = df.with_columns(
-        pl.when(pl.col("ean_clean").is_not_null() & (pl.col("ean_clean") != ""))
-        .then(pl.col("ean_clean"))
-        .otherwise(pl.col("store") + ":" + pl.col("product_id"))
+        pl.when(pl.col("canonical_group_id").str.starts_with("ean:"))
+        .then(pl.col("canonical_group_id").str.strip_prefix("ean:"))
+        .when(pl.col("canonical_group_id").str.starts_with("sku:"))
+        .then(pl.col("canonical_group_id").str.strip_prefix("sku:"))
+        .otherwise(pl.col("canonical_group_id"))
         .alias("_group_key")
     )
 
@@ -124,6 +129,7 @@ def _build_compact_catalog(
 
     agg = df.group_by("_group_key").agg([
         pl.col("ean_clean").drop_nulls().first().alias("ean"),
+        pl.col("er_match_method").first().alias("er_method"),
         pl.col("name").first().alias("name"),
         pl.col("brand_clean").first().alias("brand"),
         pl.col("macro_category").first().alias("cat"),
@@ -193,7 +199,7 @@ def _build_compact_catalog(
             stores_map[st_key] = entry
 
         item_obj: dict[str, Any] = {
-            "id": row["ean"] or row["_group_key"],
+            "id": row["_group_key"] if str(row["_group_key"]).startswith("er:") else (row["ean"] or row["_group_key"]),
             "name": row["name"],
             "brand": row["brand"] or "",
             "cat": row["cat"] or "otros",
@@ -207,6 +213,8 @@ def _build_compact_catalog(
             "n": n_stores,
             "s": stores_map,
         }
+        if row.get("er_method") == "entity_resolved":
+            item_obj["er"] = True
         if row.get("has_promo"):
             item_obj["hp"] = True
         if row.get("ean"):
@@ -222,6 +230,7 @@ def _build_compact_catalog(
             "total_items": len(items),
             "cross_store_items": cross_store_count,
             "stores_freshness": store_freshness,
+            "entity_resolution": er_report.to_dict(),
         },
         "items": items,
     }
@@ -462,8 +471,12 @@ def export_web_bundle(
     active_df, store_freshness = load_active_silver_with_freshness(base_dir, max_days=7)
     all_silver_df = load_all_silver(base_dir, max_days=30)
 
+    verified_pairs_path = base_dir / "entity_resolution" / "verified_pairs.json"
     full_catalog_payload = _build_compact_catalog(
-        active_df, store_freshness, max_items=max(max_items, partitioned_max_items)
+        active_df,
+        store_freshness,
+        max_items=max(max_items, partitioned_max_items),
+        verified_pairs_path=verified_pairs_path if verified_pairs_path.exists() else None,
     )
     index_payload, category_payloads, search_index_payload = _build_partitioned_catalog(
         full_catalog_payload

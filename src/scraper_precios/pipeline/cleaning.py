@@ -287,13 +287,21 @@ def clean_and_enrich_with_report(df: pl.DataFrame) -> tuple[pl.DataFrame, dict[s
     # 3. Extracción de gramajes, volúmenes y multipacks
     kg_expr = (
         pl.col("_combined_text")
-        .str.extract(r"(\d+(?:[.,]\d+)?)\s*(?:k(?:g|ilo|ilos)?)\b", 1)
+        .str.extract(r"(\d+(?:[.,]\d+)?)\s*(?:k(?:g|gs|ilo|ilos)?)\b", 1)
         .str.replace(",", ".")
         .cast(pl.Float64, strict=False)
     )
+    # Pesables con formato "x kg" / "por kg" sin número explícito => 1.0 kg
+    per_kg_expr = (
+        pl.when(
+            pl.col("_combined_text").str.contains(r"(?:\bx\b|\bpor\b)\s*k(?:g|gs|ilo)\b")
+        )
+        .then(pl.lit(1.0))
+        .otherwise(None)
+    )
     gr_expr = (
         pl.col("_combined_text")
-        .str.extract(r"(\d+(?:[.,]\d+)?)\s*(?:gr?|gramos?)\b", 1)
+        .str.extract(r"(\d+(?:[.,]\d+)?)\s*(?:grs?|grms?|gramos?|g)\b", 1)
         .str.replace(",", ".")
         .cast(pl.Float64, strict=False)
         / 1000.0
@@ -316,7 +324,7 @@ def clean_and_enrich_with_report(df: pl.DataFrame) -> tuple[pl.DataFrame, dict[s
     explicit_nx_size_expr = (
         pl.col("_combined_text")
         .str.extract(
-            r"\b(\d{1,2})\s*x\s*\d+(?:[.,]\d+)?\s*(?:k(?:g|ilo|ilos)?|gr?|gramos?|l(?:t|ts|itros?)?|ml|cc|cm3)\b",
+            r"\b(\d{1,2})\s*x\s*\d+(?:[.,]\d+)?\s*(?:k(?:g|gs|ilo|ilos)?|grs?|grms?|gramos?|g|l(?:t|ts|itros?)?|ml|cc|cm3)\b",
             1,
         )
         .cast(pl.Int64, strict=False)
@@ -333,7 +341,7 @@ def clean_and_enrich_with_report(df: pl.DataFrame) -> tuple[pl.DataFrame, dict[s
     )
 
     enriched = enriched.with_columns([
-        pl.coalesce([kg_expr, gr_expr]).alias("_unit_weight_kg"),
+        pl.coalesce([kg_expr, gr_expr, per_kg_expr]).alias("_unit_weight_kg"),
         pl.coalesce([lt_expr, ml_expr]).alias("_unit_volume_l"),
         pl.coalesce([explicit_nx_size_expr, explicit_pack_expr])
         .alias("_multipack_factor"),

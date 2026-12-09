@@ -34,15 +34,19 @@ from rich.table import Table
 from .analytics.duckdb_runner import run_executive_report, run_sql_file, run_sql_query
 from .baskets import get_basket_items, save_basket_to_file
 from .cloud.hf import build_dataset_card, pull_lakehouse_from_hf, push_lakehouse_to_hf
+from .cloud.supabase_loader import apply_supabase_migrations, sync_lakehouse_to_supabase
 from .config import Settings, parse_store_selection
 from .extractors import ExtractorMetrics, get_extractor, list_available_stores
 from .pipeline import (
+    adjudicate_pairs_with_mlx,
     build_and_save_gold_marts,
     compute_store_competitiveness,
     evaluate_quality_gate,
+    export_eval_benchmark,
     get_top_discounts,
     load_latest_quality_report,
     match_products_cross_store,
+    resolve_entities,
     run_etl_pipeline,
 )
 from .pipeline.export_web import export_web_bundle
@@ -357,6 +361,91 @@ def handle_rebuild_gold_command(args: argparse.Namespace) -> None:
     )
     for name, (path, rows) in gold_paths.items():
         console.print(f"[green]✔ {name}[/green] → {path} ([bold]{rows:,} filas[/bold])")
+
+
+def handle_resolve_entities_command(args: argparse.Namespace) -> None:
+    """Ejecuta Entity Resolution v1, exporta muestra de auditoría y adjudica opcionalmente con MLX."""
+    data_dir = _resolve_data_dir(args)
+    active_df, _ = load_active_silver_with_freshness(data_dir, max_days=7)
+    if active_df.is_empty():
+        console.print(f"[bold red]No hay snapshots Silver en {data_dir / 'silver'}.[/bold red]")
+        sys.exit(1)
+
+    verified_path = Path(args.verified_path) if args.verified_path else (data_dir / "entity_resolution" / "verified_pairs.json")
+    _, report = resolve_entities(
+        active_df,
+        auto_threshold=args.auto_threshold,
+        ambiguous_threshold=args.ambiguous_threshold,
+        verified_pairs_path=verified_path if verified_path.exists() else None,
+    )
+
+    console.print(
+        Panel(
+            f"[bold cyan]Entity Resolution v1 — Reporte de Cobertura[/bold cyan]\n\n"
+            f"• [bold]Registros evaluados:[/bold] {report.total_rows:,} (GS1 2x / peso variable: {report.instore_ean_rows:,})\n"
+            f"• [bold]Baseline (solo EAN exacto):[/bold] {report.baseline_cross_store_groups:,} / {report.baseline_unique_keys:,} ({report.baseline_match_rate_pct}%)\n"
+            f"• [bold]Resuelto (EAN + ER v1):[/bold] {report.resolved_cross_store_groups:,} / {report.resolved_unique_groups:,} ([bold green]{report.resolved_match_rate_pct}%[/bold green])\n"
+            f"• [bold]Nuevos matches automáticos:[/bold] {report.new_matches_found:,} | [bold]Pares ambiguos (banda MLX):[/bold] {report.ambiguous_pairs_count:,}",
+            border_style="cyan",
+        )
+    )
+
+    if args.export_eval:
+        out_csv = export_eval_benchmark(report, Path(args.export_eval), sample_size=args.sample_size)
+        console.print(f"[green]✔ Benchmark de auditoría exportado en {out_csv}[/green]")
+
+    if args.use_mlx:
+        if not report.ambiguous_pairs:
+            console.print("[yellow]No hay pares ambiguos pendientes para adjudicar con MLX.[/yellow]")
+            return
+        console.print(f"[cyan]Adjudicando hasta {args.max_pairs} pares con {args.mlx_model} en {args.mlx_url}...[/cyan]")
+        summary = adjudicate_pairs_with_mlx(
+            report.ambiguous_pairs,
+            verified_path,
+            base_url=args.mlx_url,
+            model=args.mlx_model,
+            max_pairs=args.max_pairs,
+        )
+        console.print(
+            f"[bold green]MLX listo:[/bold green] evaluados={summary['evaluated_now']}, "
+            f"confirmados={summary['matched_now']}, total_cache={summary['total_cached']} → {summary['output_path']}"
+        )
+
+
+def handle_supabase_command(args: argparse.Namespace) -> None:
+    """Aplica migraciones SQL o sincroniza snapshots Silver hacia Supabase (SCD Type 2)."""
+    settings = Settings()
+    db_url = getattr(args, "db_url", None) or settings.supabase_db_url
+
+    if args.supabase_action == "migrate":
+        applied = apply_supabase_migrations(db_url, Path(args.migrations_dir))
+        console.print(
+            f"[bold green]Migraciones aplicadas ({len(applied)}):[/bold green] {', '.join(applied)}"
+        )
+        return
+
+    if args.supabase_action == "sync":
+        data_dir = _resolve_data_dir(args)
+        summary = sync_lakehouse_to_supabase(
+            data_dir,
+            db_url,
+            dt=args.dt,
+            backfill=args.backfill,
+            max_days=args.max_days,
+            dry_run=args.dry_run,
+        )
+        if summary.get("dry_run"):
+            console.print(
+                f"[bold cyan]Supabase Dry-Run OK:[/bold cyan] "
+                f"particiones={summary['partitions_processed']}, "
+                f"filas_preparadas={summary['total_rows_prepared']:,}"
+            )
+        else:
+            console.print(
+                f"[bold green]Supabase Sync completado:[/bold green] "
+                f"modo={summary['mode']}, particiones={summary['partitions_processed']}, "
+                f"filas={summary['total_rows_loaded']:,}, cambios_scd2={summary['total_scd2_changes']:,}"
+            )
 
 
 def handle_hf_command(args: argparse.Namespace) -> None:
@@ -680,6 +769,37 @@ def main() -> None:
     gold_p.add_argument("--max-days", type=int, default=60)
     gold_p.add_argument("--dt", type=str, default=None)
 
+    # resolve-entities
+    er_p = subparsers.add_parser("resolve-entities", help="Ejecuta Entity Resolution v1 (y adjudicación MLX opcional)")
+    er_p.add_argument("--data-dir", type=str, default=None)
+    er_p.add_argument("--demo", action="store_true")
+    er_p.add_argument("--auto-threshold", type=float, default=0.80)
+    er_p.add_argument("--ambiguous-threshold", type=float, default=0.62)
+    er_p.add_argument("--verified-path", type=str, default=None)
+    er_p.add_argument("--export-eval", type=str, default=None, help="Ruta CSV para exportar muestra de 300 pares")
+    er_p.add_argument("--sample-size", type=int, default=300)
+    er_p.add_argument("--use-mlx", action="store_true", help="Adjudicar banda ambigua vía mlx_lm.server local")
+    er_p.add_argument("--mlx-url", type=str, default="http://localhost:8080/v1")
+    er_p.add_argument("--mlx-model", type=str, default="mlx-community/Qwen2.5-14B-Instruct-4bit")
+    er_p.add_argument("--max-pairs", type=int, default=200)
+
+    # supabase (Catalog + SCD Type 2 + RPCs)
+    sb_p = subparsers.add_parser("supabase", help="Aplica migraciones o sincroniza el Lakehouse con Supabase Postgres")
+    sb_sub = sb_p.add_subparsers(dest="supabase_action", required=True)
+
+    sb_mig = sb_sub.add_parser("migrate", help="Aplica migraciones SQL de supabase/migrations/ en orden")
+    sb_mig.add_argument("--db-url", type=str, default=None, help="Postgres URL (default: SUPABASE_DB_URL)")
+    sb_mig.add_argument("--migrations-dir", type=str, default="supabase/migrations")
+
+    sb_sync = sb_sub.add_parser("sync", help="Carga partición diaria o backfill cronológico SCD2 vía COPY")
+    sb_sync.add_argument("--data-dir", type=str, default=None)
+    sb_sync.add_argument("--demo", action="store_true")
+    sb_sync.add_argument("--db-url", type=str, default=None, help="Postgres URL (default: SUPABASE_DB_URL)")
+    sb_sync.add_argument("--dt", type=str, default=None, help="Partición YYYY-MM-DD (default: última)")
+    sb_sync.add_argument("--backfill", action="store_true", help="Sincronizar todas las particiones locales en orden")
+    sb_sync.add_argument("--max-days", type=int, default=None, help="Limitar backfill a los últimos N días")
+    sb_sync.add_argument("--dry-run", action="store_true", help="Preparar y validar filas sin conectar a Postgres")
+
     # hf (Hugging Face Datasets Lakehouse)
     hf_p = subparsers.add_parser("hf", help="Sincroniza el Lakehouse Parquet con Hugging Face Datasets ($0)")
     hf_sub = hf_p.add_subparsers(dest="hf_action", required=True)
@@ -748,6 +868,10 @@ def main() -> None:
         handle_quality_gate_command(args)
     elif args.command == "rebuild-gold":
         handle_rebuild_gold_command(args)
+    elif args.command == "resolve-entities":
+        handle_resolve_entities_command(args)
+    elif args.command == "supabase":
+        handle_supabase_command(args)
     elif args.command == "hf":
         handle_hf_command(args)
     elif args.command == "basket":

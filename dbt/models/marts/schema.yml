@@ -1,0 +1,81 @@
+version: 2
+
+models:
+  - name: mart_cross_store_comparison
+    description: "Comparativa cross-store por EAN comercial presente en >=2 supermercados."
+    columns:
+      - name: ean_clean
+        tests:
+          - unique
+          - not_null
+      - name: stores_count
+        tests:
+          - not_null
+      - name: cheapest_store
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["carrefour", "coto", "dia", "disco", "jumbo", "vea"]
+
+  - name: mart_store_competitiveness
+    description: "Índice de competitividad por cadena: win-rate y precio relativo vs mediana."
+    columns:
+      - name: store
+        tests:
+          - unique
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["carrefour", "coto", "dia", "disco", "jumbo", "vea"]
+      - name: catalog_products
+        tests:
+          - not_null
+      - name: price_index_vs_median
+        tests:
+          - not_null
+
+  - name: mart_cazabobos_audit
+    description: "Auditoría de falsos descuentos cross-store (>=10% off pero >5% más caro que rival)."
+    columns:
+      - name: promo_store
+        tests:
+          - not_null
+      - name: rival_store
+        tests:
+          - not_null
+      - name: overprice_vs_rival_pct
+        tests:
+          - not_null
+
+  - name: mart_unit_price_leaders
+    description: "Top 3 precios unitarios ($/kg y $/L) más baratos por macro-categoría."
+    columns:
+      - name: macro_category
+        tests:
+          - not_null
+      - name: unit_measure
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["$/kg", "$/L"]
+      - name: rank_in_category
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3]
+
+  - name: mart_price_changes
+    description: "Variaciones de precio período contra período por (store, product_id)."
+    columns:
+      - name: store
+        tests:
+          - not_null
+      - name: product_id
+        tests:
+          - not_null
+      - name: change_pct
+        tests:
+          - not_null

@@ -67,7 +67,7 @@ jobs:
       - name: Install Python 3.12 & dependencies
         run: |
           uv python install 3.12
-          uv sync
+          uv sync --extra supabase
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v6
@@ -137,6 +137,17 @@ jobs:
             echo "::warning::HF_TOKEN no configurado en GitHub Secrets; omitiendo push a Hugging Face."
           else
             uv run scraper hf push --repo "$HF_DATASET_REPO"
+          fi
+
+      - name: Sync daily snapshot to Supabase Catalog (SCD Type 2, optional)
+        if: ${{ (inputs.mode || 'fmcg') != 'demo' }}
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          if [ -z "$SUPABASE_DB_URL" ]; then
+            echo "::notice::SUPABASE_DB_URL no configurado aún; omitiendo sincronización diaria a Supabase."
+          else
+            uv run scraper supabase sync
           fi
 
       - name: Build ChangoRadar React + TanStack + Tremor PWA

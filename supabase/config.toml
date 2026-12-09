@@ -1,0 +1,23 @@
+# Configuración de Supabase CLI para ChangoRadar (Fase 1: Catalog + SCD2 + RPCs)
+project_id = "changoradar"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "catalog"]
+extra_search_path = ["public", "catalog", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 15
+
+[studio]
+enabled = true
+port = 54323
+
+[auth]
+enabled = true
+site_url = "https://zebok.github.io/changoradar/"
+enable_signup = true
+enable_anonymous_sign_ins = true

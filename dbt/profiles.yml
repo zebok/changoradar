@@ -1,0 +1,12 @@
+changoradar:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "{{ env_var('DBT_DUCKDB_PATH', ':memory:') }}"
+      threads: 4
+    export:
+      type: duckdb
+      path: "{{ env_var('DBT_DUCKDB_PATH', ':memory:') }}"
+      external_root: "{{ env_var('LAKEHOUSE_DIR', 'data/demo') }}/gold_dbt"
+      threads: 4

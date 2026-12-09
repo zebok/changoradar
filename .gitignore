@@ -35,6 +35,10 @@ frontend/dist/
 htmlcov/
 .mypy_cache/
 .ruff_cache/
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+dbt/.user.yml
 
 # Scripts de despliegue privado (contienen project ID personal — nunca subir a GitHub)
 scripts/run_gcp_private.sh

@@ -23,6 +23,12 @@ dependencies = [
 gcp = [
     "google-cloud-storage>=2.14.0",
 ]
+dbt = [
+    "dbt-duckdb>=1.9.0",
+]
+supabase = [
+    "psycopg[binary]>=3.2.0",
+]
 
 [project.scripts]
 scraper = "scraper_precios.cli:main"

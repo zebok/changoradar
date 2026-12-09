@@ -19,7 +19,7 @@ from ..filters import (
 
 
 def match_products_cross_store(df: pl.DataFrame) -> pl.DataFrame:
-    """Compara precios entre supermercados para productos con EAN idéntico.
+    """Compara precios entre supermercados por EAN exacto o `canonical_group_id` (Entity Resolution).
 
     Retorna sólo aquellos productos que existen en al menos 2 tiendas distintas,
     calculando la brecha porcentual de precio, la tienda más económica y la más cara.
@@ -27,47 +27,53 @@ def match_products_cross_store(df: pl.DataFrame) -> pl.DataFrame:
     if df.is_empty():
         return pl.DataFrame()
 
-    # Filtramos a productos que tengan EAN válido, estén en stock y en la banda de precios
+    # Filtramos a productos válidos en stock y dentro de la banda de precios
     avail_filter = (
         pl.col("available").fill_null(False)
         if "available" in df.columns
         else pl.lit(True)
     )
 
-    with_ean = df.filter(
-        pl.col("ean_clean").is_not_null()
-        & (pl.col("ean_clean") != "")
-        & (pl.col("price") >= MIN_PRICE_SANITY_ARS)
-        & (pl.col("price") <= MAX_PRICE_SANITY_ARS)
-        & avail_filter
-    )
+    use_canonical = "canonical_group_id" in df.columns
+    if use_canonical:
+        eligible = df.filter(
+            pl.col("canonical_group_id").is_not_null()
+            & (pl.col("canonical_group_id") != "")
+            & (pl.col("price") >= MIN_PRICE_SANITY_ARS)
+            & (pl.col("price") <= MAX_PRICE_SANITY_ARS)
+            & avail_filter
+        )
+        group_col = "canonical_group_id"
+    else:
+        eligible = df.filter(
+            pl.col("ean_clean").is_not_null()
+            & (pl.col("ean_clean") != "")
+            & (pl.col("price") >= MIN_PRICE_SANITY_ARS)
+            & (pl.col("price") <= MAX_PRICE_SANITY_ARS)
+            & avail_filter
+        )
+        group_col = "ean_clean"
 
-    if with_ean.is_empty():
+    if eligible.is_empty():
         return pl.DataFrame()
 
-    # Agrupamos por EAN para calcular agregaciones
+    agg_exprs = [
+        pl.col("name").first().alias("product_name"),
+        pl.col("brand_clean").first().alias("brand"),
+        pl.col("store").n_unique().alias("stores_count"),
+        pl.col("store").alias("stores_list"),
+        pl.col("price").min().alias("min_price"),
+        pl.col("price").max().alias("max_price"),
+        pl.col("price").mean().round(2).alias("avg_price"),
+        pl.col("store").sort_by("price").first().alias("cheapest_store"),
+        pl.col("store").sort_by("price", descending=True).first().alias("most_expensive_store"),
+    ]
+    if use_canonical:
+        agg_exprs.insert(0, pl.col("ean_clean").drop_nulls().first().alias("ean_clean"))
+
     aggregated = (
-        with_ean.group_by("ean_clean")
-        .agg([
-            pl.col("name").first().alias("product_name"),
-            pl.col("brand_clean").first().alias("brand"),
-            pl.col("store").n_unique().alias("stores_count"),
-            pl.col("store").alias("stores_list"),
-            pl.col("price").min().alias("min_price"),
-            pl.col("price").max().alias("max_price"),
-            pl.col("price").mean().round(2).alias("avg_price"),
-            # Tienda más barata
-            pl.col("store")
-            .sort_by("price")
-            .first()
-            .alias("cheapest_store"),
-            # Tienda más cara
-            pl.col("store")
-            .sort_by("price", descending=True)
-            .first()
-            .alias("most_expensive_store"),
-        ])
-        # Solo productos que existen en 2 o más tiendas
+        eligible.group_by(group_col)
+        .agg(agg_exprs)
         .filter(pl.col("stores_count") >= 2)
     )
 

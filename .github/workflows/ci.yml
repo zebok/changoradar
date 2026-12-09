@@ -8,7 +8,7 @@ on:
 
 jobs:
   quality:
-    name: Python 3.12 · Ruff · Pytest · DuckDB
+    name: Python 3.12 · Ruff · Pytest · dbt · DuckDB
     runs-on: ubuntu-latest
 
     steps:
@@ -23,14 +23,22 @@ jobs:
       - name: Set up Python 3.12
         run: uv python install 3.12
 
-      - name: Install dependencies
-        run: uv sync --dev
+      - name: Install dependencies (incl. dbt & supabase extras)
+        run: uv sync --dev --extra dbt --extra supabase
 
       - name: Lint with Ruff
         run: uv run ruff check src tests scripts
 
       - name: Run unit & integration tests
         run: uv run pytest -v
+
+      - name: Run dbt-duckdb Gold models & 33 data quality tests on demo lakehouse
+        run: uv run dbt build --project-dir dbt --profiles-dir dbt
+
+      - name: Smoke test Entity Resolution & Supabase loader dry-run on demo lakehouse
+        run: |
+          uv run scraper resolve-entities --demo
+          uv run scraper supabase sync --demo --dry-run
 
       - name: Smoke test DuckDB SQL analytics on demo lakehouse
         run: uv run scraper report --demo --limit 5
