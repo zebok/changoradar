@@ -234,6 +234,7 @@ def sync_partition_to_supabase(
     cols_sql = ", ".join(STAGING_COLUMNS)
     with conn.transaction():
         with conn.cursor() as cur:
+            cur.execute("SET LOCAL statement_timeout = '10min'")
             cur.execute("TRUNCATE TABLE private.stg_daily_prices")
             with cur.copy(f"COPY private.stg_daily_prices ({cols_sql}) FROM STDIN") as copy:
                 for row in rows:

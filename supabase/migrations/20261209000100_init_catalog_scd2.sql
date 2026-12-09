@@ -191,6 +191,7 @@ RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = ''
+SET statement_timeout = '10min'
 AS $$
 DECLARE
     v_rows_loaded       integer := 0;
