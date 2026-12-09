@@ -1,18 +1,49 @@
 import type { ConnectConnectionAdapter } from '@tanstack/ai-react'
+import { searchProductsViaSupabase } from '@/lib/dataApi'
 import { fmtARS, norm, storeInfo } from '@/lib/format'
-import { optimizeCartExact, searchCatalogItems } from '@/lib/optimizer'
-import type { CartEntry, SearchIndexItem } from '@/types/catalog'
+import { type PromoType, evaluateArgentinePromo, optimizeCartExact, searchCatalogItems } from '@/lib/optimizer'
+import { isSupabaseConfigured, supabase } from '@/lib/supabase'
+import type { CartEntry, CatalogItem, SearchIndexItem } from '@/types/catalog'
+
+export interface ChanguiRichPayload {
+  items: CatalogItem[]
+  suggestedCart: CartEntry[]
+  summaryBadge?: string
+}
 
 export interface DeterministicContext {
   getItems: () => SearchIndexItem[]
   getLatestDt: () => string
   getExclusions: () => string[]
-  onSuggestItems?: (items: CartEntry[]) => void
+  onRichResults?: (messageId: string, payload: ChanguiRichPayload) => void
 }
+
+const KNOWN_STORES = ['carrefour', 'coto', 'dia', 'disco', 'jumbo', 'vea'] as const
+
+const CONVERSATIONAL_STOPWORDS = new Set([
+  'hola', 'changui', 'che', 'buenas', 'buen', 'decime', 'decis', 'podes', 'podrias',
+  'quiero', 'necesito', 'comprar', 'buscar', 'buscame', 'busca', 'mostrame', 'muestra',
+  'pasame', 'dame', 'ver', 'donde', 'esta', 'estan', 'hay', 'tienen', 'tenes', 'cual',
+  'cuales', 'que', 'es', 'son', 'conviene', 'conveniente', 'sale', 'salen', 'cuesta',
+  'cuestan', 'precio', 'precios', 'cuanto', 'mas', 'menos', 'barato', 'barata', 'baratos',
+  'baratas', 'economico', 'economica', 'economicos', 'economicas', 'mejor', 'mejores',
+  'caro', 'cara', 'oferta', 'ofertas', 'descuento', 'descuentos', 'promo', 'promos',
+  'promocion', 'comparar', 'compara', 'comparame', 'comparacion', 'super', 'supermercado',
+  'supermercados', 'cadena', 'cadenas', 'por', 'favor', 'gracias', 'la', 'el', 'los', 'las',
+  'un', 'una', 'unos', 'unas', 'de', 'del', 'al', 'en', 'para', 'con', 'me', 'te', 'lo',
+  'se', 'mi', 'tu', 'su', 'hoy', 'ahora', 'actual', 'actuales', 'lista', 'changuito',
+  'rinde', 'rendidor', 'rendidora', 'kilo', 'litro', 'unitario', 'conseguir', 'consigo',
+  'encuentro', 'encontrar', 'venden', 'vende', 'trae', 'opciones', 'opcion', 'producto',
+  'productos', 'algo', 'todo', 'todos', 'todas',
+])
 
 function extractLastUserText(messages: Array<unknown>): string {
   for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i] as { role?: string; content?: string; parts?: Array<{ type?: string; content?: string }> }
+    const m = messages[i] as {
+      role?: string
+      content?: string
+      parts?: Array<{ type?: string; content?: string }>
+    }
     if (m?.role !== 'user') continue
     if (typeof m.content === 'string' && m.content.trim()) return m.content.trim()
     if (Array.isArray(m.parts)) {
@@ -25,6 +56,85 @@ function extractLastUserText(messages: Array<unknown>): string {
     }
   }
   return ''
+}
+
+function searchIndexToCatalogItem(it: SearchIndexItem): CatalogItem {
+  const storesMap: CatalogItem['s'] = {}
+  for (const [k, p] of Object.entries(it.s)) {
+    storesMap[k] = { p }
+  }
+  return {
+    id: it.id,
+    name: it.name,
+    brand: it.brand,
+    cat: it.cat,
+    u: it.u,
+    up: it.up ?? it.min,
+    min: it.min,
+    max: it.max,
+    sp: it.sp,
+    disc: it.disc,
+    best: it.best,
+    n: it.n,
+    s: storesMap,
+    hp: it.hp,
+    ean: it.ean,
+  }
+}
+
+export interface ParsedPromoIntent {
+  query: string
+  listPrice: number
+  promoType: 'direct' | '2do_50' | '2do_70' | '2do_80' | '2x1' | '3x2' | '4x3'
+  directPct: number
+  bankPct: number
+}
+
+function parsePromoIntent(raw: string): ParsedPromoIntent | null {
+  const n = norm(raw)
+  const priceMatch = raw.match(/\$\s*([\d.,]+)/) ?? raw.match(/\ba\s+([\d]{3,6})\b/i)
+  const promoPatterns: Array<[RegExp, ParsedPromoIntent['promoType']]> = [
+    [/\b2do\s*(?:al\s*)?70\b/, '2do_70'],
+    [/\b2do\s*(?:al\s*)?50\b/, '2do_50'],
+    [/\b2do\s*(?:al\s*)?80\b/, '2do_80'],
+    [/\b2\s*x\s*1\b/, '2x1'],
+    [/\b3\s*x\s*2\b/, '3x2'],
+    [/\b4\s*x\s*3\b/, '4x3'],
+  ]
+  let promoType: ParsedPromoIntent['promoType'] | null = null
+  for (const [re, kind] of promoPatterns) {
+    if (re.test(n)) {
+      promoType = kind
+      break
+    }
+  }
+  const directMatch = n.match(/\b(\d{1,2})\s*%\s*(?:off|descuento|menos)?\b/)
+  if (!priceMatch || (!promoType && !directMatch)) return null
+
+  const cleanNum = priceMatch[1].replace(/\./g, '').replace(',', '.')
+  const listPrice = Number(cleanNum)
+  if (!Number.isFinite(listPrice) || listPrice < 50) return null
+
+  const bankMatch = n.match(/\b(\d{1,2})\s*%\s*(?:banco|reintegro|modo|mp|galicia|santander|bbva|nacion|provincia|cuenta dni)\b/)
+  const bankPct = bankMatch ? Number(bankMatch[1]) : 0
+  const directPct = !promoType && directMatch ? Number(directMatch[1]) : 0
+
+  const stripped = n
+    .replace(/\b2do\s*(?:al\s*)?(?:50|70|80)\b/g, ' ')
+    .replace(/\b[234]\s*x\s*[123]\b/g, ' ')
+    .replace(/\b\d+\s*%\b/g, ' ')
+    .replace(/\b\d{3,7}\b/g, ' ')
+  const tokens = stripped.split(/\s+/).filter((t) => t.length >= 2 && !CONVERSATIONAL_STOPWORDS.has(t))
+  const query = tokens.join(' ').trim()
+  if (query.length < 2) return null
+
+  return {
+    query,
+    listPrice,
+    promoType: promoType ?? 'direct',
+    directPct,
+    bankPct,
+  }
 }
 
 function parseListQuery(raw: string): CartEntry[] | null {
@@ -55,108 +165,283 @@ function parseListQuery(raw: string): CartEntry[] | null {
   })
 }
 
-function buildGroundedReply(userPrompt: string, ctx: DeterministicContext): {
-  text: string
-  suggested: CartEntry[]
-} {
-  const items = ctx.getItems()
-  const dt = ctx.getLatestDt()
-  const exclusions = ctx.getExclusions()
+export interface ParsedProductSearch {
+  cleanQuery: string
+  storeFilter: string | null
+  sortBy: 'price_asc' | 'unit_asc' | 'discount_desc' | 'comparable'
+  onlyDeals: boolean
+}
 
-  if (items.length === 0) {
-    return {
-      text: 'Todavía estoy cargando el índice completo del catálogo. Probá de nuevo en un segundo.',
-      suggested: [],
+export function parseProductSearchIntent(raw: string): ParsedProductSearch {
+  const n = norm(raw)
+
+  let storeFilter: string | null = null
+  for (const st of KNOWN_STORES) {
+    if (new RegExp(`\\b(?:en|de)\\s+${st}\\b`).test(n) || new RegExp(`\\b${st}\\b`).test(n)) {
+      // Solo tratar "dia" como cadena si viene con "en dia" o "super dia" (para no confundir con "buen dia")
+      if (st === 'dia' && !/\b(?:en|de|super|supermercado)\s+dia\b/.test(n)) continue
+      storeFilter = st
+      break
     }
   }
 
-  // 1. Detectar si el usuario pidió optimizar una lista de varios ítems
+  const wantsUnit = /\b(por kilo|por litro|rinde|rendidor|rendidora|precio unitario|\/kg|\/l)\b/.test(n)
+  const onlyDeals = /\b(en oferta|oferta|ofertas|descuento|promo|promos)\b/.test(n)
+  const wantsCheapest = /\b(barato|barata|baratos|baratas|economico|economica|menor precio)\b/.test(n)
+  const wantsCompare = /\b(comparar|compara|comparame|diferencia|brecha|donde conviene)\b/.test(n)
+
+  const sortBy: ParsedProductSearch['sortBy'] = wantsUnit
+    ? 'unit_asc'
+    : onlyDeals
+      ? 'discount_desc'
+      : wantsCheapest
+        ? 'price_asc'
+        : wantsCompare
+          ? 'comparable'
+          : 'price_asc'
+
+  const tokens = n
+    .split(/\s+/)
+    .filter((tok) => {
+      if (!tok) return false
+      if (storeFilter && tok === storeFilter) return false
+      if (CONVERSATIONAL_STOPWORDS.has(tok)) return false
+      // Mantener gramajes/talles clave como "1kg", "500g", "xg", "xxg", "000"
+      return tok.length >= 2 || /^\d+$/.test(tok)
+    })
+
+  const cleanQuery = tokens.join(' ').trim() || n.trim()
+  return { cleanQuery, storeFilter, sortBy, onlyDeals }
+}
+
+async function buildGroundedReply(
+  userPrompt: string,
+  ctx: DeterministicContext,
+): Promise<{
+  text: string
+  rich: ChanguiRichPayload
+}> {
+  const localItems = ctx.getItems()
+  const dt = ctx.getLatestDt()
+  const exclusions = ctx.getExclusions().map(norm).filter(Boolean)
+
+  // 1. Detectar evaluación de promoción ("conviene leche serenisima a $2500 con 2do al 70%?")
+  const promoIntent = parsePromoIntent(userPrompt)
+  if (promoIntent) {
+    if (isSupabaseConfigured && supabase) {
+      const { data } = await supabase.rpc('evaluar_promo', {
+        p_query: promoIntent.query,
+        p_list_price: promoIntent.listPrice,
+        p_promo_type: promoIntent.promoType,
+        p_direct_pct: promoIntent.directPct,
+        p_bank_pct: promoIntent.bankPct,
+      })
+      if (data && typeof data === 'object' && !('error' in data)) {
+        const ev = data as {
+          effective_unit_price: number
+          total_discount_pct: number
+          market_min_price: number | null
+          market_median_price: number | null
+          cheapest_rival_store: string | null
+          diff_vs_median_pct: number | null
+          verdict: string
+          min_units: number
+        }
+        const rivalText =
+          ev.market_min_price && ev.cheapest_rival_store
+            ? `El mínimo hoy en mercado es **${fmtARS(ev.market_min_price)}** en **${storeInfo(ev.cheapest_rival_store).name}** (mediana: **${fmtARS(ev.market_median_price)}**).`
+            : 'No encontré suficientes referencias exactas para ese producto.'
+        return {
+          text: [
+            `Veredicto para **${promoIntent.query}**: **${ev.verdict}**`,
+            `• Precio efectivo real: **${fmtARS(ev.effective_unit_price)}** por unidad (${ev.total_discount_pct}% off real, llevando ${ev.min_units} u.).`,
+            `• ${rivalText}`,
+          ].join('\n'),
+          rich: { items: [], suggestedCart: [], summaryBadge: ev.verdict },
+        }
+      }
+    }
+
+    const localPromoMap: Record<ParsedPromoIntent['promoType'], PromoType> = {
+      direct: 'direct_pct',
+      '2do_50': '2do_al_50',
+      '2do_70': '2do_al_70',
+      '2do_80': '2do_al_80',
+      '2x1': '2do_al_50',
+      '3x2': '3x2',
+      '4x3': '4x3',
+    }
+    const localEv = evaluateArgentinePromo({
+      productQuery: promoIntent.query,
+      listPrice: promoIntent.listPrice,
+      promoType: promoIntent.promoType === '2x1' ? 'direct_pct' : localPromoMap[promoIntent.promoType],
+      directPct: promoIntent.promoType === '2x1' ? 50 : promoIntent.directPct,
+      bankCashbackPct: promoIntent.bankPct,
+      searchItems: localItems,
+    })
+    return {
+      text: [
+        `Veredicto para **${promoIntent.query}**: **${localEv.verdictLabel}**`,
+        `• Precio efectivo real: **${fmtARS(localEv.effectiveUnitPrice)}** por unidad (${localEv.effectiveDiscountPct}% off real).`,
+        localEv.marketMedian
+          ? `• Mediana del mercado hoy (${dt}): **${fmtARS(localEv.marketMedian)}** · Mínimo: **${fmtARS(localEv.marketMin)}** en **${storeInfo(localEv.cheapestStore ?? '').name}**.`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      rich: { items: [], suggestedCart: [], summaryBadge: localEv.verdictLabel },
+    }
+  }
+
+  // 2. Detectar optimización de lista de compras (2+ ítems)
   const parsedList = parseListQuery(userPrompt)
   if (parsedList && parsedList.length >= 2) {
-    const opt = optimizeCartExact(parsedList, items)
+    if (localItems.length === 0) {
+      return {
+        text: 'Todavía estoy terminando de cargar el catálogo para optimizar la lista. Probá de nuevo en un segundo.',
+        rich: { items: [], suggestedCart: [] },
+      }
+    }
+    const opt = optimizeCartExact(parsedList, localItems)
     const lines: string[] = [
-      `Analicé **${parsedList.length} productos** contra el catálogo real del **${dt}** (6 supermercados):`,
-      '',
+      `Armé la comparativa exacta de **${parsedList.length} productos** con precios del **${dt}**:`,
     ]
     if (opt.bestSingle) {
       lines.push(
-        `• **Mejor compra en 1 solo súper:** ${storeInfo(opt.bestSingle.stores[0] ?? '').name} → **${fmtARS(opt.bestSingle.totalCost)}** (${opt.bestSingle.itemsCovered}/${opt.bestSingle.totalItems} encontrados).`,
+        `• En 1 solo súper: **${storeInfo(opt.bestSingle.stores[0] ?? '').name}** → **${fmtARS(opt.bestSingle.totalCost)}** (${opt.bestSingle.itemsCovered}/${opt.bestSingle.totalItems} encontrados)`,
       )
     }
     if (opt.bestTwoStores && opt.bestTwoStores.stores.length === 2 && opt.savingsTwoVsSingle > 0) {
       const pair = opt.bestTwoStores.stores.map((s) => storeInfo(s).name).join(' + ')
       lines.push(
-        `• **En 2 súpers (${pair}):** **${fmtARS(opt.bestTwoStores.totalCost)}** (ahorrás **${fmtARS(opt.savingsTwoVsSingle)}** vs. 1 súper).`,
+        `• Combinando 2 súpers (${pair}): **${fmtARS(opt.bestTwoStores.totalCost)}** — ahorrás **${fmtARS(opt.savingsTwoVsSingle)}**`,
       )
     }
     if (opt.bestSplit && opt.savingsSplitVsSingle > 0) {
       lines.push(
-        `• **Compra partida óptima:** **${fmtARS(opt.bestSplit.totalCost)}** (ahorrás **${fmtARS(opt.savingsSplitVsSingle)}**).`,
+        `• Compra partida óptima: **${fmtARS(opt.bestSplit.totalCost)}** — máximo ahorro **${fmtARS(opt.savingsSplitVsSingle)}**`,
       )
     }
-    lines.push('', '**Detalle verificado:**')
-    const suggested: CartEntry[] = []
+
+    const suggestedCart: CartEntry[] = []
     for (const ln of opt.lines) {
       if (ln.bestStore && ln.subtotal != null) {
         lines.push(
-          `- ${ln.entry.qty}× **${ln.matchedName ?? ln.entry.query}** → ${storeInfo(ln.bestStore).name} (**${fmtARS(ln.subtotal)}**)`,
+          `• ${ln.entry.qty}× **${ln.matchedName ?? ln.entry.query}** → ${storeInfo(ln.bestStore).name} (**${fmtARS(ln.subtotal)}**)`,
         )
-        suggested.push({
+        suggestedCart.push({
           id: ln.matchedId,
           query: ln.matchedName ?? ln.entry.query,
           qty: ln.entry.qty,
           cat: ln.matchedCat ?? undefined,
         })
       } else {
-        lines.push(`- ${ln.entry.query} → *sin coincidencia exacta en el snapshot ${dt}*`)
+        lines.push(`• ${ln.entry.query} → sin coincidencia exacta hoy`)
       }
     }
-    lines.push('', '_Precios online de referencia (pueden variar por sucursal física)._')
-    return { text: lines.join('\n'), suggested }
-  }
-
-  // 2. Búsqueda puntual de producto / mejor precio / comparación
-  const cleanSearch = userPrompt
-    .replace(/¿|\?/g, '')
-    .replace(
-      /\b(donde|dónde|esta|está|mas|más|barato|barata|baratos|baratas|cuanto|cuánto|sale|cuesta|precio|precios|de|la|el|los|las|un|una|quiero|buscar|busca|buscame|comparar|compara|mejor|oferta|ofertas)\b/gi,
-      ' ',
-    )
-    .replace(/\s+/g, ' ')
-    .trim()
-
-  const queryToUse = cleanSearch.length >= 2 ? cleanSearch : userPrompt
-  const hits = searchCatalogItems(items, queryToUse, {
-    excludedKeywords: exclusions,
-    limit: 6,
-  }).sort((a, b) => a.min - b.min)
-
-  if (hits.length === 0) {
     return {
-      text: `No encontré productos con **"${queryToUse}"** en el snapshot del **${dt}**. Probá con menos palabras o el nombre de la marca (ej. *"yerba playadito"*, *"aceite natura"*, *"leche serenisima"*).`,
-      suggested: [],
+      text: lines.join('\n'),
+      rich: { items: [], suggestedCart, summaryBadge: `${parsedList.length} ítems optimizados` },
     }
   }
 
-  const lines: string[] = [
-    `Encontré **${hits.length} opciones reales** para **"${queryToUse}"** (snapshot **${dt}**):`,
-    '',
-  ]
-  const suggested: CartEntry[] = []
-  for (const item of hits) {
-    const bestName = storeInfo(item.best).name
-    const unitInfo = item.up ? ` · ${fmtARS(item.up)} ${item.u}` : ''
-    const spreadInfo = item.n >= 2 ? ` · comparado en ${item.n} súpers (hasta ${fmtARS(item.max)})` : ''
-    lines.push(`- **${item.name}** → **${fmtARS(item.min)}** en **${bestName}**${unitInfo}${spreadInfo}`)
-    suggested.push({ id: item.id, query: item.name, qty: 1, cat: item.cat })
+  // 3. Búsqueda inteligente de producto (NLU limpio + Supabase RPC con fotos y links!)
+  const parsed = parseProductSearchIntent(userPrompt)
+  let found: CatalogItem[] = []
+
+  if (isSupabaseConfigured) {
+    found = await searchProductsViaSupabase({
+      query: parsed.cleanQuery,
+      stores: parsed.storeFilter ? [parsed.storeFilter] : undefined,
+      limit: 30,
+    })
   }
-  lines.push('', '_Podés confirmar abajo para sumar los ítems sugeridos a Mi Changuito._')
-  return { text: lines.join('\n'), suggested: suggested.slice(0, 3) }
+
+  // Fallback offline al índice estático local si Supabase no devolvió resultados
+  if (found.length === 0 && localItems.length > 0) {
+    const localHits = searchCatalogItems(localItems, parsed.cleanQuery, {
+      excludedKeywords: exclusions,
+      limit: 30,
+    })
+      .filter((it) => !parsed.storeFilter || parsed.storeFilter in it.s)
+      .map(searchIndexToCatalogItem)
+    found = localHits
+  }
+
+  // Aplicar exclusiones del usuario y filtros de intención
+  found = found.filter((item) => {
+    if (parsed.onlyDeals && !(item.disc > 0 || item.hp)) return false
+    if (exclusions.length > 0) {
+      const hay = norm(`${item.name} ${item.brand}`)
+      if (exclusions.some((kw) => hay.includes(kw))) return false
+    }
+    return true
+  })
+
+  // Ordenar según lo que pidió el usuario
+  found.sort((a, b) => {
+    if (parsed.sortBy === 'unit_asc') {
+      return (a.up || a.min) - (b.up || b.min)
+    }
+    if (parsed.sortBy === 'discount_desc') {
+      return b.disc - a.disc || a.min - b.min
+    }
+    if (parsed.sortBy === 'comparable') {
+      return b.n - a.n || a.min - b.min
+    }
+    return a.min - b.min
+  })
+
+  if (found.length === 0) {
+    return {
+      text: `No encontré productos para **${parsed.cleanQuery}**${parsed.storeFilter ? ` en **${storeInfo(parsed.storeFilter).name}**` : ''} en el catálogo del ${dt}. Probá escribir solo el producto y la marca (ej: **yerba playadito**, **cafe molido** o **panales pampers**).`,
+      rich: { items: [], suggestedCart: [] },
+    }
+  }
+
+  const topItems = found.slice(0, 6)
+  const winner = topItems[0]
+  const winnerStore = storeInfo(winner.best).name
+  const savings = winner.n >= 2 ? winner.max - winner.min : 0
+
+  const introParts: string[] = []
+  if (parsed.sortBy === 'unit_asc') {
+    introParts.push(
+      `La opción más conveniente por **${winner.u}** para **${parsed.cleanQuery}** es **${winner.name}** a **${fmtARS(winner.up)} ${winner.u}** (**${fmtARS(winner.min)}** en **${winnerStore}**).`,
+    )
+  } else {
+    introParts.push(
+      `El mejor precio hoy para **${parsed.cleanQuery}**${parsed.storeFilter ? ` en **${storeInfo(parsed.storeFilter).name}**` : ''} es **${winner.name}** a **${fmtARS(winner.min)}** en **${winnerStore}**${winner.up ? ` (${fmtARS(winner.up)} ${winner.u})` : ''}.`,
+    )
+  }
+
+  if (savings >= 50) {
+    introParts.push(
+      `Comparado en **${winner.n} supermercados**, te ahorrás **${fmtARS(savings)}** frente al más caro (${fmtARS(winner.max)}).`,
+    )
+  }
+
+  introParts.push(
+    `Acá abajo te dejo las **${topItems.length} mejores opciones** con foto, link directo al súper y botón para sumar a tu changuito:`,
+  )
+
+  return {
+    text: introParts.join('\n'),
+    rich: {
+      items: topItems,
+      suggestedCart: topItems.slice(0, 3).map((it) => ({
+        id: it.id,
+        query: it.name,
+        qty: 1,
+        cat: it.cat,
+      })),
+      summaryBadge: `${found.length} encontrados · ${dt}`,
+    },
+  }
 }
 
 /**
- * Adapter 0: Motor Determinístico Offline (0 LLM, 0 cuota, 100% grounded en catálogo real).
- * Habla protocolo AG-UI nativo de `@tanstack/ai-react` (`useChat`).
+ * Adapter 0: Motor Determinístico Híbrido (0 LLM, 0 cuota, consultas en vivo a Supabase RPC + fallback offline).
  */
 export function createDeterministicConnectionAdapter(
   ctx: DeterministicContext,
@@ -166,11 +451,9 @@ export function createDeterministicConnectionAdapter(
       const now = Date.now()
       const messageId = `msg-${now}`
       const prompt = extractLastUserText(messages as Array<unknown>)
-      const { text, suggested } = buildGroundedReply(prompt, ctx)
+      const { text, rich } = await buildGroundedReply(prompt, ctx)
 
-      if (suggested.length > 0) {
-        ctx.onSuggestItems?.(suggested)
-      }
+      ctx.onRichResults?.(messageId, rich)
 
       yield {
         type: 'RUN_STARTED',
@@ -186,7 +469,6 @@ export function createDeterministicConnectionAdapter(
         timestamp: now,
       } as never
 
-      // Stream por líneas para sensación ágil y responsiva
       const chunks = text.split('\n')
       for (let i = 0; i < chunks.length; i++) {
         const piece = i === chunks.length - 1 ? chunks[i] : `${chunks[i]}\n`
@@ -217,7 +499,6 @@ export function createDeterministicConnectionAdapter(
 
 /**
  * Adapter 2: Conector Local Apple Silicon MLX (`mlx_lm.server` / Ollama OpenAI-compatible).
- * Inyecta contexto real del catálogo antes de consultar el modelo local para garantizar 0 alucinaciones.
  */
 export function createLocalMlxConnectionAdapter(params: {
   baseUrl: string
@@ -229,11 +510,9 @@ export function createLocalMlxConnectionAdapter(params: {
       const now = Date.now()
       const messageId = `mlx-${now}`
       const prompt = extractLastUserText(messages as Array<unknown>)
-      const grounded = buildGroundedReply(prompt, params.ctx)
+      const grounded = await buildGroundedReply(prompt, params.ctx)
 
-      if (grounded.suggested.length > 0) {
-        params.ctx.onSuggestItems?.(grounded.suggested)
-      }
+      params.ctx.onRichResults?.(messageId, grounded.rich)
 
       yield {
         type: 'RUN_STARTED',
@@ -251,6 +530,13 @@ export function createLocalMlxConnectionAdapter(params: {
 
       try {
         const cleanUrl = params.baseUrl.replace(/\/$/, '')
+        const itemsSummary = grounded.rich.items
+          .map(
+            (it) =>
+              `- ${it.name} (${it.brand || 'genérico'}): mejor ${fmtARS(it.min)} en ${storeInfo(it.best).name} (${fmtARS(it.up)} ${it.u}), en ${it.n} súpers (max ${fmtARS(it.max)})`,
+          )
+          .join('\n')
+
         const res = await fetch(`${cleanUrl}/chat/completions`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -263,11 +549,11 @@ export function createLocalMlxConnectionAdapter(params: {
               {
                 role: 'system',
                 content:
-                  'Sos Changui, asistente argentino de ChangoRadar. Respondé breve, amigable y en español rioplatense USANDO EXCLUSIVAMENTE los precios y productos verificados en el CONTEXTO REAL. Nunca inventes un precio ni una tienda.',
+                  'Sos Changui, asistente argentino de ChangoRadar. Respondé en 2 o 3 oraciones claras, amigables y en español rioplatense USANDO EXCLUSIVAMENTE los precios reales del CONTEXTO. No repitas toda la lista (las tarjetas de productos ya se muestran abajo). Nunca inventes precios.',
               },
               {
                 role: 'user',
-                content: `PREGUNTA DEL USUARIO:\n${prompt}\n\nCONTEXTO REAL VERIFICADO (${params.ctx.getLatestDt()}):\n${grounded.text}`,
+                content: `PREGUNTA:\n${prompt}\n\nDATOS REALES VERIFICADOS (${params.ctx.getLatestDt()}):\n${grounded.text}\n${itemsSummary}`,
               },
             ],
           }),
@@ -293,9 +579,7 @@ export function createLocalMlxConnectionAdapter(params: {
           type: 'TEXT_MESSAGE_CONTENT',
           messageId,
           delta:
-            `⚠️ No pude conectar con tu servidor MLX/Ollama en \`${params.baseUrl}\` (${detail}). ` +
-            `Si estás en GitHub Pages HTTPS, necesitás un puente HTTPS local (Caddy) o abrir en \`http://localhost:5173\`. ` +
-            `Mientras tanto, acá tenés la respuesta verificada sin LLM:\n\n${grounded.text}`,
+            `No pude conectar con tu servidor MLX local en ${params.baseUrl} (${detail}). Te muestro el resultado verificado sin LLM:\n${grounded.text}`,
           timestamp: Date.now(),
         } as never
       }

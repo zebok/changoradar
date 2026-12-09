@@ -33,18 +33,69 @@ RETURNS TABLE (
     stores          jsonb,
     rank_score      real
 )
-LANGUAGE sql
+LANGUAGE plpgsql
 STABLE
 SECURITY INVOKER
 SET search_path = ''
 AS $$
-    WITH params AS (
+DECLARE
+    v_raw_q      text := NULLIF(trim(coalesce(p_query, '')), '');
+    v_norm_q     text := lower(catalog.immutable_unaccent(trim(coalesce(p_query, ''))));
+    v_safe_limit integer := LEAST(GREATEST(coalesce(p_limit, 25), 1), 100);
+    v_tsq        tsquery;
+BEGIN
+    IF v_raw_q IS NULL THEN
+        RETURN QUERY
         SELECT
-            NULLIF(trim(coalesce(p_query, '')), '') AS raw_q,
-            lower(catalog.immutable_unaccent(trim(coalesce(p_query, '')))) AS norm_q,
-            LEAST(GREATEST(coalesce(p_limit, 25), 1), 100) AS safe_limit
-    ),
-    matched_products AS (
+            p.product_key,
+            p.ean,
+            p.name,
+            p.brand,
+            p.macro_category,
+            p.unit_measure,
+            p.image_url,
+            p.er_match_method,
+            count(DISTINCT sp.store)::integer AS stores_count,
+            min(sp.price) AS min_price,
+            max(sp.price) AS max_price,
+            round(((max(sp.price) - min(sp.price)) / NULLIF(min(sp.price), 0)) * 100.0, 1) AS spread_pct,
+            (array_agg(sp.store ORDER BY sp.price ASC))[1] AS best_store,
+            (array_agg(sp.unit_price_std ORDER BY sp.price ASC))[1] AS best_unit_price,
+            coalesce(max(sp.verified_discount_pct), 0.0) AS max_discount,
+            jsonb_object_agg(
+                sp.store,
+                jsonb_strip_nulls(jsonb_build_object(
+                    'p', sp.price,
+                    'lp', sp.list_price,
+                    'd', sp.verified_discount_pct,
+                    'pl', sp.promo_label,
+                    'up', sp.unit_price_std,
+                    'url', sp.product_url,
+                    'dt', sp.dt
+                ))
+            ) AS stores,
+            1.0::real AS rank_score
+        FROM catalog.products p
+        INNER JOIN catalog.store_prices_current sp
+            ON sp.product_key = p.product_key
+           AND sp.available = true
+           AND (p_stores IS NULL OR sp.store = ANY(p_stores))
+        WHERE (p_category IS NULL OR p.macro_category = p_category)
+        GROUP BY
+            p.product_key, p.ean, p.name, p.brand, p.macro_category,
+            p.unit_measure, p.image_url, p.er_match_method
+        HAVING (p_max_price IS NULL OR min(sp.price) <= p_max_price)
+           AND (count(DISTINCT sp.store) = 1 OR max(sp.price) / NULLIF(min(sp.price), 0) <= 4.0)
+        ORDER BY stores_count DESC, min_price ASC
+        LIMIT v_safe_limit;
+        RETURN;
+    END IF;
+
+    v_tsq := websearch_to_tsquery('spanish', v_norm_q);
+
+    RETURN QUERY
+    WITH fts_hits AS (
+        -- Rama 1: índice GIN FTS español + índice B-Tree EAN (resuelve en ~5 ms)
         SELECT
             p.product_key,
             p.ean,
@@ -55,23 +106,51 @@ AS $$
             p.image_url,
             p.er_match_method,
             CASE
-                WHEN pa.raw_q IS NULL THEN 1.0::real
-                WHEN p.ean = pa.raw_q THEN 10.0::real
+                WHEN p.ean = v_raw_q THEN 10.0::real
                 ELSE (
-                    coalesce(ts_rank(p.search_vector, websearch_to_tsquery('spanish', pa.norm_q)), 0.0) * 2.0
-                    + extensions.similarity(p.search_text, pa.norm_q)
+                    coalesce(ts_rank(p.search_vector, v_tsq), 0.0) * 2.0
+                    + extensions.similarity(p.search_text, v_norm_q)
                 )::real
             END AS rank_score
         FROM catalog.products p
-        CROSS JOIN params pa
         WHERE (p_category IS NULL OR p.macro_category = p_category)
           AND (
-              pa.raw_q IS NULL
-              OR p.ean = pa.raw_q
-              OR p.search_vector @@ websearch_to_tsquery('spanish', pa.norm_q)
-              OR p.search_text LIKE '%' || pa.norm_q || '%'
-              OR extensions.similarity(p.search_text, pa.norm_q) >= 0.25
+              p.ean = v_raw_q
+              OR p.search_vector @@ v_tsq
           )
+        LIMIT 250
+    ),
+    trgm_hits AS (
+        -- Rama 2: fallback trigram GIN solo si FTS encontró pocos resultados (typos / marcas cortas)
+        SELECT
+            p.product_key,
+            p.ean,
+            p.name,
+            p.brand,
+            p.macro_category,
+            p.unit_measure,
+            p.image_url,
+            p.er_match_method,
+            extensions.similarity(p.search_text, v_norm_q)::real AS rank_score
+        FROM catalog.products p
+        WHERE (SELECT count(*) FROM fts_hits) < 15
+          AND (p_category IS NULL OR p.macro_category = p_category)
+          AND (
+              p.search_text LIKE '%' || v_norm_q || '%'
+              OR p.search_text OPERATOR(extensions.%) v_norm_q
+          )
+        LIMIT 120
+    ),
+    matched_products AS (
+        SELECT DISTINCT ON (u.product_key)
+            u.product_key, u.ean, u.name, u.brand, u.macro_category,
+            u.unit_measure, u.image_url, u.er_match_method, u.rank_score
+        FROM (
+            SELECT * FROM fts_hits
+            UNION ALL
+            SELECT * FROM trgm_hits
+        ) u
+        ORDER BY u.product_key, u.rank_score DESC
     ),
     priced AS (
         SELECT
@@ -115,12 +194,13 @@ AS $$
            AND (count(DISTINCT sp.store) = 1 OR max(sp.price) / NULLIF(min(sp.price), 0) <= 4.0)
     )
     SELECT
-        product_key, ean, name, brand, macro_category, unit_measure, image_url,
-        er_match_method, stores_count, min_price, max_price, spread_pct,
-        best_store, best_unit_price, max_discount, stores, rank_score
-    FROM priced
-    ORDER BY rank_score DESC, stores_count DESC, min_price ASC
-    LIMIT (SELECT safe_limit FROM params);
+        pr.product_key, pr.ean, pr.name, pr.brand, pr.macro_category, pr.unit_measure, pr.image_url,
+        pr.er_match_method, pr.stores_count, pr.min_price, pr.max_price, pr.spread_pct,
+        pr.best_store, pr.best_unit_price, pr.max_discount, pr.stores, pr.rank_score
+    FROM priced pr
+    ORDER BY pr.rank_score DESC, pr.stores_count DESC, pr.min_price ASC
+    LIMIT v_safe_limit;
+END;
 $$;
 
 -- ────────────────────────────────────────────────────────────────────────────

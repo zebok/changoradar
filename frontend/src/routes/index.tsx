@@ -5,7 +5,7 @@ import {
   RiShoppingCart2Line,
   RiSparkling2Line,
 } from '@remixicon/react'
-import { useQuery } from '@tanstack/react-query'
+import { useQueries, useQuery } from '@tanstack/react-query'
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useWindowVirtualizer } from '@tanstack/react-virtual'
 import { zodValidator } from '@tanstack/zod-adapter'
@@ -20,9 +20,11 @@ import {
   catalogIndexQueryOptions,
   categoryPartitionQueryOptions,
   searchIndexQueryOptions,
+  supabaseSearchQueryOptions,
 } from '@/lib/dataApi'
 import { CATEGORY_EMOJIS, norm } from '@/lib/format'
 import { useAppState } from '@/lib/storage'
+import { isSupabaseConfigured } from '@/lib/supabase'
 import type { CatalogItem, SearchIndexItem } from '@/types/catalog'
 
 const storeSearchSchema = z.object({
@@ -86,10 +88,23 @@ function StorefrontPage() {
     categoryPartitionQueryOptions(activeCat),
   )
 
-  // Solo cargamos el índice global de búsqueda cuando el usuario busca o filtra favoritos globales
-  const needsGlobalSearch = Boolean(queryText.trim()) || onlyFavs
+  // Búsqueda online primaria vía Supabase RPC `buscar_productos` (devuelve fotos + links + FTS español)
+  const hasQuery = queryText.trim().length >= 2
+  const { data: supabaseResults, isFetching: supabaseSearching } = useQuery(
+    supabaseSearchQueryOptions({
+      query: queryText,
+      category: activeCat,
+      store: selectedStore,
+      limit: 100,
+    }),
+  )
+
+  // Índice estático como fallback offline, para búsquedas de 1 letra, o para filtrar Favoritos globales
+  const needsStaticIndex =
+    onlyFavs ||
+    (Boolean(queryText.trim()) && (!isSupabaseConfigured || (!supabaseSearching && (supabaseResults?.length ?? 0) === 0)))
   const { data: searchIndex, isFetching: searchLoading } = useQuery(
-    searchIndexQueryOptions(needsGlobalSearch),
+    searchIndexQueryOptions(needsStaticIndex),
   )
 
   const updateSearch = (patch: Partial<z.infer<typeof storeSearchSchema>>) => {
@@ -104,10 +119,14 @@ function StorefrontPage() {
 
   const favIds = useMemo(() => new Set(favorites.map((f) => f.id)), [favorites])
 
-  const filteredItems = useMemo<Array<CatalogItem | SearchIndexItem>>(() => {
+  const rawFilteredItems = useMemo<Array<CatalogItem | SearchIndexItem>>(() => {
     let source: Array<CatalogItem | SearchIndexItem> = []
+    let alreadyMatchedByRpc = false
 
-    if (needsGlobalSearch && searchIndex) {
+    if (hasQuery && !onlyFavs && supabaseResults && supabaseResults.length > 0) {
+      source = supabaseResults
+      alreadyMatchedByRpc = true
+    } else if (needsStaticIndex && searchIndex) {
       source = searchIndex.items
       if (activeCat !== 'featured' && activeCat !== 'all') {
         source = source.filter((it) => it.cat === activeCat)
@@ -133,7 +152,7 @@ function StorefrontPage() {
       const hay = norm(`${item.name} ${item.brand} ${item.ean ?? ''}`)
       if (excl.length > 0 && excl.some((kw) => hay.includes(kw))) return false
 
-      if (tokens.length > 0) {
+      if (!alreadyMatchedByRpc && tokens.length > 0) {
         for (const t of tokens) {
           if (!hay.includes(t)) return false
         }
@@ -153,12 +172,16 @@ function StorefrontPage() {
         case 'discount_desc':
           return b.disc - a.disc || b.sp - a.sp
         default:
+          // Si viene rankeado por FTS de Supabase, conservar relevancia pero priorizar comparables
+          if (alreadyMatchedByRpc) return 0
           return b.n - a.n || b.sp - a.sp || b.disc - a.disc
       }
     })
     return sorted
   }, [
-    needsGlobalSearch,
+    hasQuery,
+    supabaseResults,
+    needsStaticIndex,
     searchIndex,
     activeCat,
     indexData,
@@ -172,6 +195,51 @@ function StorefrontPage() {
     favIds,
     sortBy,
   ])
+
+  // Hidratación automática de fotos + links cuando se usan ítems compactos del índice estático (offline / favoritos)
+  const categoriesToHydrate = useMemo(() => {
+    const slugs = new Set<string>()
+    for (const item of rawFilteredItems.slice(0, 60)) {
+      const firstOffer = Object.values(item.s)[0]
+      if (typeof firstOffer === 'number' && item.cat) {
+        slugs.add(item.cat)
+        if (slugs.size >= 4) break
+      }
+    }
+    return Array.from(slugs)
+  }, [rawFilteredItems])
+
+  const hydratedQueries = useQueries({
+    queries: categoriesToHydrate.map((slug) => categoryPartitionQueryOptions(slug)),
+  })
+
+  const hydratedLookup = useMemo(() => {
+    const map = new Map<string, CatalogItem>()
+    for (const it of indexData?.featured ?? []) {
+      map.set(it.id, it)
+    }
+    if (catPartition) {
+      for (const it of catPartition.items) map.set(it.id, it)
+    }
+    for (const q of hydratedQueries) {
+      if (q.data) {
+        for (const it of q.data.items) map.set(it.id, it)
+      }
+    }
+    return map
+  }, [indexData, catPartition, hydratedQueries])
+
+  const filteredItems = useMemo<Array<CatalogItem | SearchIndexItem>>(
+    () =>
+      rawFilteredItems.map((item) => {
+        const firstOffer = Object.values(item.s)[0]
+        if (typeof firstOffer === 'number') {
+          return hydratedLookup.get(item.id) ?? item
+        }
+        return item
+      }),
+    [rawFilteredItems, hydratedLookup],
+  )
 
   const columns = useResponsiveColumns()
   const rowCount = Math.ceil(filteredItems.length / columns)
@@ -278,8 +346,8 @@ function StorefrontPage() {
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-            {indexLoading || catLoading || searchLoading
-              ? 'Cargando rubro…'
+            {indexLoading || catLoading || searchLoading || supabaseSearching
+              ? 'Buscando productos…'
               : `${filteredItems.length.toLocaleString('es-AR')} productos`}
           </span>
 
@@ -354,7 +422,7 @@ function StorefrontPage() {
       </div>
 
       {/* Grilla virtualizada con TanStack Virtual (60 fps sobre miles de SKUs) */}
-      {filteredItems.length === 0 && !indexLoading && !catLoading && !searchLoading ? (
+      {filteredItems.length === 0 && !indexLoading && !catLoading && !searchLoading && !supabaseSearching ? (
         <Card className="py-12 text-center">
           <p className="text-base font-bold text-slate-800 dark:text-slate-200">
             No encontramos productos con esos filtros
