@@ -17,11 +17,20 @@ from .gold import (
     build_price_changes_mart,
     build_store_competitiveness_mart,
 )
-from .quality import build_quality_report, load_latest_quality_report, save_quality_report
+from .quality import (
+    QualityCheck,
+    QualityGateResult,
+    build_quality_report,
+    evaluate_quality_gate,
+    load_latest_quality_report,
+    save_quality_report,
+)
 from .runner import PipelineRunResult, run_etl_pipeline
 
 __all__ = [
     "PipelineRunResult",
+    "QualityCheck",
+    "QualityGateResult",
     "build_and_save_gold_marts",
     "build_daily_basket_index_mart",
     "build_price_changes_mart",
@@ -30,6 +39,7 @@ __all__ = [
     "clean_and_enrich_products",
     "clean_and_enrich_with_report",
     "compute_store_competitiveness",
+    "evaluate_quality_gate",
     "get_top_discounts",
     "infer_macro_category",
     "load_latest_quality_report",

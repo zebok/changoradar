@@ -171,6 +171,22 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("SCRAPER_GCS_BUCKET", "GCS_BUCKET_NAME", "GCS_BUCKET"),
     )
 
+    # Hugging Face Datasets Lakehouse (público, $0)
+    hf_dataset_repo: str = Field(
+        default="zebok/changoradar",
+        validation_alias=AliasChoices("SCRAPER_HF_DATASET_REPO", "HF_DATASET_REPO"),
+    )
+    hf_token: str = Field(
+        default="",
+        validation_alias=AliasChoices("SCRAPER_HF_TOKEN", "HF_TOKEN"),
+    )
+
+    # Monitoreo externo opcional de cron (Healthchecks.io)
+    healthchecks_ping_url: str = Field(
+        default="",
+        validation_alias=AliasChoices("SCRAPER_HEALTHCHECKS_PING_URL", "HEALTHCHECKS_PING_URL"),
+    )
+
     @field_validator("enabled_stores", mode="after")
     @classmethod
     def _normalize_stores(cls, v: list[str] | str) -> list[str]:

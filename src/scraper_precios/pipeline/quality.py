@@ -10,6 +10,7 @@ Calcula y persiste métricas trazables por cada ejecución del pipeline:
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -18,7 +19,11 @@ import polars as pl
 from loguru import logger
 
 from ..extractors.base import ExtractorMetrics
-from ..storage.parquet import get_current_date_partition, load_active_silver_with_freshness
+from ..storage.parquet import (
+    get_current_date_partition,
+    list_silver_partitions,
+    load_active_silver_with_freshness,
+)
 
 
 def build_quality_report(
@@ -241,3 +246,186 @@ def load_latest_quality_report(base_dir: Path) -> dict[str, Any]:
         cross_store_df=cross_df,
         store_freshness=freshness,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class QualityCheck:
+    """Resultado individual de una regla del Quality Gate."""
+
+    name: str
+    passed: bool
+    observed: str
+    threshold: str
+    detail: str = ""
+
+
+@dataclass(slots=True)
+class QualityGateResult:
+    """Resultado consolidado del Quality Gate fail-closed previo a publicación."""
+
+    dt: str
+    passed: bool
+    checks: list[QualityCheck] = field(default_factory=list)
+    summary: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "dt": self.dt,
+            "passed": self.passed,
+            "summary": self.summary,
+            "checks": [
+                {
+                    "name": c.name,
+                    "passed": c.passed,
+                    "observed": c.observed,
+                    "threshold": c.threshold,
+                    "detail": c.detail,
+                }
+                for c in self.checks
+            ],
+        }
+
+
+def evaluate_quality_gate(
+    base_dir: Path,
+    *,
+    min_fresh_stores: int = 4,
+    min_active_rows: int = 1000,
+    max_row_drop_pct: float = 40.0,
+    max_median_price_jump_pct: float = 60.0,
+) -> QualityGateResult:
+    """Evalúa reglas fail-closed sobre el último snapshot Silver antes de publicar.
+
+    Impide sobreescribir el Lakehouse público (Hugging Face) o la PWA en GitHub Pages
+    si una corrida cayó masivamente, se bloquearon demasiadas tiendas o hubo una
+    anomalía abrupta de precios (ej. bug de centavos en una API).
+    """
+    partitions = list_silver_partitions(base_dir)
+    if not partitions:
+        check = QualityCheck(
+            name="silver_exists",
+            passed=False,
+            observed="0 particiones",
+            threshold=">= 1 partición",
+            detail=f"No hay snapshots Silver en {base_dir / 'silver'}",
+        )
+        return QualityGateResult(
+            dt=get_current_date_partition(),
+            passed=False,
+            checks=[check],
+            summary="FAIL: no existen snapshots Silver para validar.",
+        )
+
+    latest_dt, latest_path = partitions[-1]
+    latest_df = pl.read_parquet(latest_path)
+    active_df, freshness = load_active_silver_with_freshness(base_dir, max_days=7)
+
+    checks: list[QualityCheck] = []
+
+    # 1. Cantidad de tiendas frescas en la partición más reciente
+    fresh_stores = sorted(k for k, v in freshness.items() if v.get("age_days", 99) == 0)
+    stale_stores = sorted(k for k, v in freshness.items() if v.get("age_days", 99) > 0)
+    checks.append(
+        QualityCheck(
+            name="fresh_stores",
+            passed=len(fresh_stores) >= min_fresh_stores,
+            observed=f"{len(fresh_stores)} frescas ({', '.join(fresh_stores) or 'ninguna'})",
+            threshold=f">= {min_fresh_stores} tiendas",
+            detail=(
+                f"Carry-forward: {', '.join(stale_stores)}" if stale_stores else "Todas al día"
+            ),
+        )
+    )
+
+    # 2. Volumen mínimo del catálogo activo
+    active_rows = len(active_df)
+    checks.append(
+        QualityCheck(
+            name="min_active_rows",
+            passed=active_rows >= min_active_rows,
+            observed=f"{active_rows:,} filas",
+            threshold=f">= {min_active_rows:,} filas",
+            detail=f"Partición {latest_dt}: {len(latest_df):,} filas",
+        )
+    )
+
+    # 3 y 4. Comparación contra la partición anterior (caída brusca de filas y salto de mediana)
+    if len(partitions) >= 2:
+        prev_dt, prev_path = partitions[-2]
+        prev_df = pl.read_parquet(prev_path)
+        prev_rows = len(prev_df)
+        today_rows = len(latest_df)
+
+        if prev_rows > 0:
+            drop_pct = max(0.0, ((prev_rows - today_rows) / prev_rows) * 100.0)
+            checks.append(
+                QualityCheck(
+                    name="row_drop_vs_prev",
+                    passed=drop_pct <= max_row_drop_pct,
+                    observed=f"-{drop_pct:.1f}% ({today_rows:,} vs {prev_rows:,})",
+                    threshold=f"<= {max_row_drop_pct:.1f}% caída",
+                    detail=f"Comparado contra dt={prev_dt}",
+                )
+            )
+        else:
+            checks.append(
+                QualityCheck(
+                    name="row_drop_vs_prev",
+                    passed=True,
+                    observed="N/A",
+                    threshold=f"<= {max_row_drop_pct:.1f}% caída",
+                    detail=f"Partición previa {prev_dt} vacía",
+                )
+            )
+
+        prev_med = float(prev_df["price"].median() or 0.0) if "price" in prev_df.columns and not prev_df.is_empty() else 0.0
+        today_med = float(latest_df["price"].median() or 0.0) if "price" in latest_df.columns and not latest_df.is_empty() else 0.0
+        if prev_med > 0 and today_med > 0:
+            jump_pct = abs(today_med - prev_med) / prev_med * 100.0
+            checks.append(
+                QualityCheck(
+                    name="median_price_sanity",
+                    passed=jump_pct <= max_median_price_jump_pct,
+                    observed=f"{jump_pct:.1f}% (${today_med:,.0f} vs ${prev_med:,.0f})",
+                    threshold=f"<= {max_median_price_jump_pct:.1f}% variación",
+                    detail=f"Mediana de precios vs dt={prev_dt}",
+                )
+            )
+        else:
+            checks.append(
+                QualityCheck(
+                    name="median_price_sanity",
+                    passed=False,
+                    observed=f"${today_med:,.0f}",
+                    threshold=f"<= {max_median_price_jump_pct:.1f}% variación",
+                    detail="No se pudo calcular la mediana de precios válida",
+                )
+            )
+    else:
+        checks.append(
+            QualityCheck(
+                name="row_drop_vs_prev",
+                passed=True,
+                observed="sin historial previo",
+                threshold=f"<= {max_row_drop_pct:.1f}% caída",
+                detail="Primera partición en el Lakehouse",
+            )
+        )
+        checks.append(
+            QualityCheck(
+                name="median_price_sanity",
+                passed=True,
+                observed="sin historial previo",
+                threshold=f"<= {max_median_price_jump_pct:.1f}% variación",
+                detail="Primera partición en el Lakehouse",
+            )
+        )
+
+    passed = all(c.passed for c in checks)
+    failed_names = [c.name for c in checks if not c.passed]
+    summary = (
+        f"PASS ({len(checks)}/{len(checks)} checks OK para dt={latest_dt})"
+        if passed
+        else f"FAIL en {', '.join(failed_names)} para dt={latest_dt}"
+    )
+    return QualityGateResult(dt=latest_dt, passed=passed, checks=checks, summary=summary)

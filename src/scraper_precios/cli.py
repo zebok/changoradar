@@ -19,6 +19,7 @@ import asyncio
 import os
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -32,17 +33,20 @@ from rich.table import Table
 
 from .analytics.duckdb_runner import run_executive_report, run_sql_file, run_sql_query
 from .baskets import get_basket_items, save_basket_to_file
+from .cloud.hf import build_dataset_card, pull_lakehouse_from_hf, push_lakehouse_to_hf
 from .config import Settings, parse_store_selection
 from .extractors import ExtractorMetrics, get_extractor, list_available_stores
 from .pipeline import (
+    build_and_save_gold_marts,
     compute_store_competitiveness,
+    evaluate_quality_gate,
     get_top_discounts,
     load_latest_quality_report,
     match_products_cross_store,
     run_etl_pipeline,
 )
 from .pipeline.export_web import export_web_bundle
-from .storage import load_active_silver_with_freshness
+from .storage import list_silver_partitions, load_active_silver_with_freshness, load_all_silver
 from .taxonomy import CANONICAL_CATEGORIES
 
 console = Console()
@@ -292,6 +296,118 @@ def handle_export_web_command(args: argparse.Namespace) -> None:
 
 
 # ──────────────────────────────────────────────────────────────
+#  Comandos: QUALITY-GATE, REBUILD-GOLD y HF (Hugging Face Lakehouse)
+# ──────────────────────────────────────────────────────────────
+def handle_quality_gate_command(args: argparse.Namespace) -> None:
+    """Evalúa el Quality Gate fail-closed sobre el Lakehouse y sale con código 1 si falla."""
+    data_dir = _resolve_data_dir(args)
+    result = evaluate_quality_gate(
+        data_dir,
+        min_fresh_stores=args.min_fresh_stores,
+        min_active_rows=args.min_rows,
+        max_row_drop_pct=args.max_drop_pct,
+        max_median_price_jump_pct=args.max_price_jump_pct,
+    )
+
+    table = Table(
+        title=f"Quality Gate (dt={result.dt})",
+        show_lines=True,
+        header_style="bold cyan",
+    )
+    table.add_column("Regla", style="bold white", width=22)
+    table.add_column("Estado", justify="center", width=10)
+    table.add_column("Observado", width=28)
+    table.add_column("Umbral", width=20)
+    table.add_column("Detalle", style="dim")
+
+    for chk in result.checks:
+        badge = "[bold green]PASS[/bold green]" if chk.passed else "[bold red]FAIL[/bold red]"
+        table.add_row(chk.name, badge, chk.observed, chk.threshold, chk.detail)
+
+    console.print()
+    console.print(table)
+    style = "bold green" if result.passed else "bold red"
+    console.print(f"\n[{style}]{result.summary}[/{style}]\n")
+
+    if not result.passed:
+        sys.exit(1)
+
+
+def handle_rebuild_gold_command(args: argparse.Namespace) -> None:
+    """Reconstruye las 4 tablas Gold a partir del histórico Silver local."""
+    data_dir = _resolve_data_dir(args)
+    partitions = list_silver_partitions(data_dir)
+    if not partitions:
+        console.print(f"[bold red]No hay snapshots Silver en {data_dir / 'silver'}.[/bold red]")
+        sys.exit(1)
+
+    target_dt = args.dt or partitions[-1][0]
+    active_df, _ = load_active_silver_with_freshness(data_dir, max_days=7)
+    all_df = load_all_silver(data_dir, max_days=args.max_days)
+    gold_paths = build_and_save_gold_marts(
+        active_silver_df=active_df,
+        all_silver_df=all_df,
+        output_dir=data_dir,
+        dt=target_dt,
+    )
+    for name, (path, rows) in gold_paths.items():
+        console.print(f"[green]✔ {name}[/green] → {path} ([bold]{rows:,} filas[/bold])")
+
+
+def handle_hf_command(args: argparse.Namespace) -> None:
+    """Sincroniza el Lakehouse Parquet con Hugging Face Datasets."""
+    settings = Settings()
+    data_dir = _resolve_data_dir(args)
+    repo_id = (getattr(args, "repo", None) or settings.hf_dataset_repo or "zebok/changoradar").strip()
+    token = getattr(args, "token", None) or settings.hf_token or None
+
+    if args.hf_action == "card":
+        card_md = build_dataset_card(repo_id, data_dir)
+        if args.write:
+            out = data_dir / "README.md"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(card_md, encoding="utf-8")
+            console.print(f"[bold green]Dataset Card escrito en {out}[/bold green]")
+        else:
+            console.print(card_md)
+        return
+
+    if args.hf_action == "pull":
+        files = pull_lakehouse_from_hf(
+            repo_id,
+            data_dir,
+            days=args.days,
+            include_gold=not args.no_gold,
+            include_metrics=not args.no_metrics,
+            include_bronze=args.include_bronze,
+            force=args.force,
+            token=token,
+        )
+        console.print(
+            f"[bold green]HF Pull listo:[/bold green] {len(files)} archivos disponibles en {data_dir} "
+            f"(repo: {repo_id})."
+        )
+        return
+
+    if args.hf_action == "push":
+        summary = push_lakehouse_to_hf(
+            repo_id,
+            data_dir,
+            dt=args.dt,
+            backfill_all=args.all,
+            include_bronze=not args.no_bronze,
+            batch_size=args.batch_size,
+            private=args.private,
+            token=token,
+            commit_message=args.message,
+        )
+        console.print(
+            f"[bold green]HF Push completado:[/bold green] {summary['repo_url']} "
+            f"(modo={summary['mode']}, fechas={len(summary['dates_uploaded'])}, commits={summary['commits']})."
+        )
+
+
+# ──────────────────────────────────────────────────────────────
 #  Renderizadores Rich
 # ──────────────────────────────────────────────────────────────
 def render_extraction_summary(
@@ -538,6 +654,53 @@ def main() -> None:
     export_p.add_argument("--demo", action="store_true")
     export_p.add_argument("--max-items", type=int, default=8000)
 
+    # quality-gate
+    qg_p = subparsers.add_parser("quality-gate", help="Ejecuta el Quality Gate fail-closed previo a publicación")
+    qg_p.add_argument("--data-dir", type=str, default=None)
+    qg_p.add_argument("--demo", action="store_true")
+    qg_p.add_argument("--min-fresh-stores", type=int, default=4)
+    qg_p.add_argument("--min-rows", type=int, default=1000)
+    qg_p.add_argument("--max-drop-pct", type=float, default=40.0)
+    qg_p.add_argument("--max-price-jump-pct", type=float, default=60.0)
+
+    # rebuild-gold
+    gold_p = subparsers.add_parser("rebuild-gold", help="Reconstruye los 4 marts Gold desde Silver local")
+    gold_p.add_argument("--data-dir", type=str, default=None)
+    gold_p.add_argument("--demo", action="store_true")
+    gold_p.add_argument("--max-days", type=int, default=60)
+    gold_p.add_argument("--dt", type=str, default=None)
+
+    # hf (Hugging Face Datasets Lakehouse)
+    hf_p = subparsers.add_parser("hf", help="Sincroniza el Lakehouse Parquet con Hugging Face Datasets ($0)")
+    hf_sub = hf_p.add_subparsers(dest="hf_action", required=True)
+
+    hf_pull = hf_sub.add_parser("pull", help="Descarga los últimos N días Silver + métricas desde HF")
+    hf_pull.add_argument("--repo", type=str, default=None, help="Repo HF (default: HF_DATASET_REPO o zebok/changoradar)")
+    hf_pull.add_argument("--data-dir", type=str, default=None)
+    hf_pull.add_argument("--days", type=int, default=35, help="Últimos N días Silver a descargar (0 = todos)")
+    hf_pull.add_argument("--no-gold", action="store_true")
+    hf_pull.add_argument("--no-metrics", action="store_true")
+    hf_pull.add_argument("--include-bronze", action="store_true")
+    hf_pull.add_argument("--force", action="store_true")
+    hf_pull.add_argument("--token", type=str, default=None)
+
+    hf_push = hf_sub.add_parser("push", help="Publica una partición diaria o backfill completo en HF")
+    hf_push.add_argument("--repo", type=str, default=None, help="Repo HF (default: HF_DATASET_REPO o zebok/changoradar)")
+    hf_push.add_argument("--data-dir", type=str, default=None)
+    hf_push.add_argument("--dt", type=str, default=None, help="Partición YYYY-MM-DD (default: la más reciente)")
+    hf_push.add_argument("--all", action="store_true", help="Backfill resumible en lotes de todas las particiones locales")
+    hf_push.add_argument("--no-bronze", action="store_true", help="Omitir capa bronze al publicar")
+    hf_push.add_argument("--batch-size", type=int, default=10, help="Fechas por commit en modo --all")
+    hf_push.add_argument("--private", action="store_true", help="Crear dataset privado si aún no existe")
+    hf_push.add_argument("--token", type=str, default=None)
+    hf_push.add_argument("--message", type=str, default=None)
+
+    hf_card = hf_sub.add_parser("card", help="Genera o previsualiza el Dataset Card (README.md)")
+    hf_card.add_argument("--repo", type=str, default=None)
+    hf_card.add_argument("--data-dir", type=str, default=None)
+    hf_card.add_argument("--demo", action="store_true")
+    hf_card.add_argument("--write", action="store_true", help="Guardar README.md en el directorio del Lakehouse")
+
     # basket
     basket_p = subparsers.add_parser("basket", help="Lista o exporta la canasta de referencia")
     basket_sub = basket_p.add_subparsers(dest="action", required=True)
@@ -571,6 +734,12 @@ def main() -> None:
         handle_query_command(args)
     elif args.command == "export-web":
         handle_export_web_command(args)
+    elif args.command == "quality-gate":
+        handle_quality_gate_command(args)
+    elif args.command == "rebuild-gold":
+        handle_rebuild_gold_command(args)
+    elif args.command == "hf":
+        handle_hf_command(args)
     elif args.command == "basket":
         handle_basket_command(args)
     elif args.command == "serve":

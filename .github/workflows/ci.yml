@@ -13,10 +13,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10
         with:
           enable-cache: true
 
@@ -35,6 +35,11 @@ jobs:
       - name: Smoke test DuckDB SQL analytics on demo lakehouse
         run: uv run scraper report --demo --limit 5
 
+      - name: Smoke test Quality Gate & HF Dataset Card on demo lakehouse
+        run: |
+          uv run scraper quality-gate --demo --min-fresh-stores 4 --min-rows 100
+          uv run scraper hf card --demo >/dev/null
+
       - name: Smoke test static PWA bundle export
         run: |
           uv run scraper export-web --demo
@@ -48,10 +53,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@v4
         with:
           terraform_wrapper: false
 
