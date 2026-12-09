@@ -1,12 +1,16 @@
 import {
   RiAddLine,
   RiArrowUpDownLine,
+  RiCheckboxBlankCircleLine,
+  RiCheckboxCircleFill,
   RiDeleteBin6Line,
+  RiHome4Line,
   RiShareForwardLine,
   RiSubtractLine,
+  RiWhatsappLine,
 } from '@remixicon/react'
 import { useQuery } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
+import { Link, createFileRoute } from '@tanstack/react-router'
 import {
   type ColumnDef,
   type SortingState,
@@ -19,6 +23,7 @@ import { useMemo, useState } from 'react'
 import { Badge } from '@/components/tremor/Badge'
 import { BarList } from '@/components/tremor/BarList'
 import { Card } from '@/components/tremor/Card'
+import { cx } from '@/components/tremor/utils'
 import { searchIndexQueryOptions } from '@/lib/dataApi'
 import { fmtARS, storeInfo } from '@/lib/format'
 import {
@@ -37,22 +42,39 @@ function CartPage() {
     cart,
     addOrUpdateCart,
     removeCartItem,
+    toggleCartItemChecked,
+    assignCartItem,
     clearCart,
     loadStarterCart,
     loadFavsIntoCart,
+    households,
+    activeHouseholdId,
+    activeHousehold,
+    realtimeConnected,
+    switchHousehold,
+    createInviteLink,
     showToast,
   } = useAppState()
 
   const [itemInput, setItemInput] = useState('')
   const [qtyInput, setQtyInput] = useState(1)
   const [sorting, setSorting] = useState<SortingState>([])
+  const [inviting, setInviting] = useState(false)
 
   const { data: searchIndex, isLoading } = useQuery(searchIndexQueryOptions(true))
 
+  // Optimizar sobre ítems aún pendientes (si están todos tildados, optimizar el total)
+  const activeCartForOptimization = useMemo(() => {
+    const unchecked = cart.filter((c) => !c.checked)
+    return unchecked.length > 0 ? unchecked : cart
+  }, [cart])
+
   const result = useMemo(
-    () => optimizeCartExact(cart, searchIndex?.items ?? []),
-    [cart, searchIndex],
+    () => optimizeCartExact(activeCartForOptimization, searchIndex?.items ?? []),
+    [activeCartForOptimization, searchIndex],
   )
+
+  const checkedCount = useMemo(() => cart.filter((c) => c.checked).length, [cart])
 
   const columns = useMemo<ColumnDef<OptimizedCartLine>[]>(
     () => [
@@ -120,9 +142,9 @@ function CartPage() {
           key: storeKey,
           name: storeInfo(storeKey).name,
           value: v.total,
-          subtitle: `${v.covered}/${cart.length} ítems`,
+          subtitle: `${v.covered}/${activeCartForOptimization.length} ítems`,
         })),
-    [result.storeTotals, cart.length],
+    [result.storeTotals, activeCartForOptimization.length],
   )
 
   const handleCopyWA = async () => {
@@ -135,16 +157,95 @@ function CartPage() {
     }
   }
 
+  const handleQuickInvite = async () => {
+    if (!activeHousehold) return
+    setInviting(true)
+    const res = await createInviteLink(activeHousehold.id)
+    setInviting(false)
+    if (!res.ok || !res.whatsappUrl) {
+      showToast(res.message ?? 'No se pudo generar la invitación')
+      return
+    }
+    window.open(res.whatsappUrl, '_blank', 'noopener,noreferrer')
+  }
+
   return (
     <div className="space-y-5">
+      {/* Selector de contexto: Mi Changuito Personal vs Hogares compartidos */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
+          <button
+            type="button"
+            onClick={() => void switchHousehold(null)}
+            className={cx(
+              'shrink-0 rounded-xl border px-3 py-1.5 text-xs font-semibold transition',
+              activeHouseholdId === null
+                ? 'border-teal-600 bg-teal-700 text-white'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200',
+            )}
+          >
+            🛒 Personal
+          </button>
+
+          {households.map((hh) => (
+            <button
+              key={hh.id}
+              type="button"
+              onClick={() => void switchHousehold(hh.id)}
+              className={cx(
+                'inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition',
+                activeHouseholdId === hh.id
+                  ? 'border-teal-600 bg-teal-700 text-white'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200',
+              )}
+            >
+              <span>{hh.emoji}</span>
+              <span>{hh.name}</span>
+              <span className="opacity-75">({hh.members.length})</span>
+            </button>
+          ))}
+
+          <Link
+            to="/hogar"
+            className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-dashed border-slate-300 px-3 py-1.5 text-xs font-semibold text-teal-700 hover:bg-teal-50 dark:border-slate-700 dark:text-teal-400 dark:hover:bg-teal-950/30"
+          >
+            <RiHome4Line className="h-3.5 w-3.5" />
+            {households.length === 0 ? 'Compartir en pareja / familia' : 'Gestionar Hogares'}
+          </Link>
+        </div>
+
+        {activeHousehold ? (
+          <div className="flex items-center gap-2">
+            {realtimeConnected ? (
+              <Badge variant="success">● Sincronizado en vivo</Badge>
+            ) : (
+              <Badge variant="neutral">Conectando…</Badge>
+            )}
+            <button
+              type="button"
+              disabled={inviting}
+              onClick={() => void handleQuickInvite()}
+              className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+            >
+              <RiWhatsappLine className="h-3.5 w-3.5" />
+              Invitar
+            </button>
+          </div>
+        ) : null}
+      </div>
+
       <Card>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="text-lg font-bold text-slate-900 dark:text-white">
-              Mi Changuito Optimizado
+              {activeHousehold
+                ? `${activeHousehold.emoji} Changuito de ${activeHousehold.name}`
+                : 'Mi Changuito Optimizado'}
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Optimizador exacto sobre las 6 cadenas (evalúa las 63 combinaciones posibles entre 1, 2 o más supermercados).
+              {activeHousehold
+                ? `Lista compartida en tiempo real (${activeHousehold.members.length} miembros). Tildá productos mientras recorrés el súper.`
+                : 'Optimizador exacto sobre las 6 cadenas (evalúa las 63 combinaciones posibles entre 1, 2 o más supermercados).'}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -208,44 +309,88 @@ function CartPage() {
           </button>
         </form>
 
-        {/* Lista editable de ítems */}
+        {/* Lista editable con checkbox de tachado en vivo + asignación por miembro */}
         {cart.length > 0 ? (
-          <div className="mt-4 divide-y divide-slate-100 rounded-xl border border-slate-200/80 dark:divide-slate-800 dark:border-slate-800">
-            {cart.map((entry, idx) => (
-              <div
-                key={`${entry.id ?? entry.query}-${idx}`}
-                className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm"
-              >
-                <span className="truncate font-medium text-slate-800 dark:text-slate-100">
-                  {entry.query}
-                </span>
-                <div className="flex shrink-0 items-center gap-1.5">
+          <div className="mt-4">
+            {checkedCount > 0 ? (
+              <p className="mb-2 text-xs text-slate-500">
+                {checkedCount} de {cart.length} productos ya tachados en el carrito físico (la optimización calcula sobre los pendientes).
+              </p>
+            ) : null}
+            <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/80 dark:divide-slate-800 dark:border-slate-800">
+              {cart.map((entry, idx) => (
+                <div
+                  key={`${entry.cloudId ?? entry.id ?? entry.query}-${idx}`}
+                  className={cx(
+                    'flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-sm transition',
+                    entry.checked && 'bg-slate-50/80 opacity-65 dark:bg-slate-900/50',
+                  )}
+                >
                   <button
                     type="button"
-                    onClick={() => addOrUpdateCart(entry.query, -1, entry.id, entry.cat)}
-                    className="rounded-lg border border-slate-200 p-1 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                    onClick={() => toggleCartItemChecked(idx)}
+                    aria-label={entry.checked ? 'Desmarcar producto' : 'Marcar como comprado'}
+                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                   >
-                    <RiSubtractLine className="h-3.5 w-3.5" />
+                    {entry.checked ? (
+                      <RiCheckboxCircleFill className="h-5 w-5 shrink-0 text-teal-600" />
+                    ) : (
+                      <RiCheckboxBlankCircleLine className="h-5 w-5 shrink-0 text-slate-300 dark:text-slate-600" />
+                    )}
+                    <span
+                      className={cx(
+                        'truncate font-medium text-slate-800 dark:text-slate-100',
+                        entry.checked && 'line-through text-slate-400',
+                      )}
+                    >
+                      {entry.query}
+                    </span>
                   </button>
-                  <span className="w-7 text-center font-bold tabular-nums">{entry.qty}</span>
-                  <button
-                    type="button"
-                    onClick={() => addOrUpdateCart(entry.query, 1, entry.id, entry.cat)}
-                    className="rounded-lg border border-slate-200 p-1 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-                  >
-                    <RiAddLine className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => removeCartItem(idx)}
-                    aria-label="Quitar ítem"
-                    className="ml-1 rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40"
-                  >
-                    <RiDeleteBin6Line className="h-4 w-4" />
-                  </button>
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {activeHousehold && activeHousehold.members.length > 1 ? (
+                      <select
+                        value={entry.assignedTo ?? ''}
+                        onChange={(e) => assignCartItem(idx, e.target.value || null)}
+                        aria-label="Asignar a miembro"
+                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                      >
+                        <option value="">Sin asignar</option>
+                        {activeHousehold.members.map((m) => (
+                          <option key={m.user_id} value={m.user_id}>
+                            {m.nickname || 'Miembro'}
+                          </option>
+                        ))}
+                      </select>
+                    ) : null}
+
+                    <button
+                      type="button"
+                      onClick={() => addOrUpdateCart(entry.query, -1, entry.id, entry.cat)}
+                      className="rounded-lg border border-slate-200 p-1 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                    >
+                      <RiSubtractLine className="h-3.5 w-3.5" />
+                    </button>
+                    <span className="w-7 text-center font-bold tabular-nums">{entry.qty}</span>
+                    <button
+                      type="button"
+                      onClick={() => addOrUpdateCart(entry.query, 1, entry.id, entry.cat)}
+                      className="rounded-lg border border-slate-200 p-1 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                    >
+                      <RiAddLine className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeCartItem(idx)}
+                      aria-label="Quitar ítem"
+                      className="ml-1 rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40"
+                    >
+                      <RiDeleteBin6Line className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         ) : (
           <p className="mt-6 text-center text-sm text-slate-500">

@@ -3,6 +3,7 @@ import { RouterProvider, createRouter } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
+import { AuthProvider } from '@/lib/auth'
 import { AppStateProvider } from '@/lib/storage'
 import { routeTree } from './routeTree.gen'
 
@@ -33,9 +34,11 @@ declare module '@tanstack/react-router' {
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <AppStateProvider>
-        <RouterProvider router={router} />
-      </AppStateProvider>
+      <AuthProvider>
+        <AppStateProvider>
+          <RouterProvider router={router} />
+        </AppStateProvider>
+      </AuthProvider>
     </QueryClientProvider>
   </StrictMode>,
 )

@@ -227,6 +227,10 @@ export interface CartEntry {
   query: string
   qty: number
   cat?: string
+  cloudId?: string
+  checked?: boolean
+  assignedTo?: string | null
+  addedBy?: string | null
 }
 
 export interface FavoriteEntry {
@@ -234,4 +238,34 @@ export interface FavoriteEntry {
   name: string
   brand: string
   cat: string
+}
+
+export interface UserProfile {
+  user_id: string
+  display_name: string
+  avatar_emoji: string
+  simple_mode: boolean
+  preferred_stores: string[]
+  exclusion_presets: string[]
+  custom_exclusions: string[]
+  monthly_budget_ars: number | null
+  active_household_id: string | null
+}
+
+export interface HouseholdMemberRow {
+  household_id: string
+  user_id: string
+  role: 'owner' | 'member'
+  nickname: string
+  joined_at: string
+}
+
+export interface HouseholdSummary {
+  id: string
+  name: string
+  emoji: string
+  created_by: string
+  defaultListId: string | null
+  myRole: 'owner' | 'member'
+  members: HouseholdMemberRow[]
 }

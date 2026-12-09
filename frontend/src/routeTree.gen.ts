@@ -13,7 +13,11 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AnalyticsRouteImport } from './routes/analytics'
 import { Route as AsistenteRouteImport } from './routes/asistente'
 import { Route as ChanguitoRouteImport } from './routes/changuito'
+import { Route as HogarRouteImport } from './routes/hogar'
+import { Route as PerfilRouteImport } from './routes/perfil'
+import { Route as PrivacidadRouteImport } from './routes/privacidad'
 import { Route as PromosRouteImport } from './routes/promos'
+import { Route as TerminosRouteImport } from './routes/terminos'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -35,9 +39,29 @@ const ChanguitoRoute = ChanguitoRouteImport.update({
   path: '/changuito',
   getParentRoute: () => rootRouteImport,
 } as any)
+const HogarRoute = HogarRouteImport.update({
+  id: '/hogar',
+  path: '/hogar',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PerfilRoute = PerfilRouteImport.update({
+  id: '/perfil',
+  path: '/perfil',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PrivacidadRoute = PrivacidadRouteImport.update({
+  id: '/privacidad',
+  path: '/privacidad',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PromosRoute = PromosRouteImport.update({
   id: '/promos',
   path: '/promos',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TerminosRoute = TerminosRouteImport.update({
+  id: '/terminos',
+  path: '/terminos',
   getParentRoute: () => rootRouteImport,
 } as any)
 
@@ -46,14 +70,22 @@ export interface FileRoutesByFullPath {
   '/analytics': typeof AnalyticsRoute
   '/asistente': typeof AsistenteRoute
   '/changuito': typeof ChanguitoRoute
+  '/hogar': typeof HogarRoute
+  '/perfil': typeof PerfilRoute
+  '/privacidad': typeof PrivacidadRoute
   '/promos': typeof PromosRoute
+  '/terminos': typeof TerminosRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/analytics': typeof AnalyticsRoute
   '/asistente': typeof AsistenteRoute
   '/changuito': typeof ChanguitoRoute
+  '/hogar': typeof HogarRoute
+  '/perfil': typeof PerfilRoute
+  '/privacidad': typeof PrivacidadRoute
   '/promos': typeof PromosRoute
+  '/terminos': typeof TerminosRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -61,14 +93,46 @@ export interface FileRoutesById {
   '/analytics': typeof AnalyticsRoute
   '/asistente': typeof AsistenteRoute
   '/changuito': typeof ChanguitoRoute
+  '/hogar': typeof HogarRoute
+  '/perfil': typeof PerfilRoute
+  '/privacidad': typeof PrivacidadRoute
   '/promos': typeof PromosRoute
+  '/terminos': typeof TerminosRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/analytics' | '/asistente' | '/changuito' | '/promos'
+  fullPaths:
+    | '/'
+    | '/analytics'
+    | '/asistente'
+    | '/changuito'
+    | '/hogar'
+    | '/perfil'
+    | '/privacidad'
+    | '/promos'
+    | '/terminos'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/analytics' | '/asistente' | '/changuito' | '/promos'
-  id: '__root__' | '/' | '/analytics' | '/asistente' | '/changuito' | '/promos'
+  to:
+    | '/'
+    | '/analytics'
+    | '/asistente'
+    | '/changuito'
+    | '/hogar'
+    | '/perfil'
+    | '/privacidad'
+    | '/promos'
+    | '/terminos'
+  id:
+    | '__root__'
+    | '/'
+    | '/analytics'
+    | '/asistente'
+    | '/changuito'
+    | '/hogar'
+    | '/perfil'
+    | '/privacidad'
+    | '/promos'
+    | '/terminos'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -76,7 +140,11 @@ export interface RootRouteChildren {
   AnalyticsRoute: typeof AnalyticsRoute
   AsistenteRoute: typeof AsistenteRoute
   ChanguitoRoute: typeof ChanguitoRoute
+  HogarRoute: typeof HogarRoute
+  PerfilRoute: typeof PerfilRoute
+  PrivacidadRoute: typeof PrivacidadRoute
   PromosRoute: typeof PromosRoute
+  TerminosRoute: typeof TerminosRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -109,11 +177,39 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChanguitoRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/hogar': {
+      id: '/hogar'
+      path: '/hogar'
+      fullPath: '/hogar'
+      preLoaderRoute: typeof HogarRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/perfil': {
+      id: '/perfil'
+      path: '/perfil'
+      fullPath: '/perfil'
+      preLoaderRoute: typeof PerfilRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/privacidad': {
+      id: '/privacidad'
+      path: '/privacidad'
+      fullPath: '/privacidad'
+      preLoaderRoute: typeof PrivacidadRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/promos': {
       id: '/promos'
       path: '/promos'
       fullPath: '/promos'
       preLoaderRoute: typeof PromosRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/terminos': {
+      id: '/terminos'
+      path: '/terminos'
+      fullPath: '/terminos'
+      preLoaderRoute: typeof TerminosRouteImport
       parentRoute: typeof rootRouteImport
     }
   }
@@ -124,7 +220,11 @@ const rootRouteChildren: RootRouteChildren = {
   AnalyticsRoute: AnalyticsRoute,
   AsistenteRoute: AsistenteRoute,
   ChanguitoRoute: ChanguitoRoute,
+  HogarRoute: HogarRoute,
+  PerfilRoute: PerfilRoute,
+  PrivacidadRoute: PrivacidadRoute,
   PromosRoute: PromosRoute,
+  TerminosRoute: TerminosRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

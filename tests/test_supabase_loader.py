@@ -169,12 +169,17 @@ def test_sync_lakehouse_to_supabase_dry_run_on_demo():
 def test_supabase_migrations_exist_and_enforce_rls_and_five_rpcs():
     mig_dir = Path("supabase/migrations")
     sql_files = sorted(mig_dir.glob("*.sql"))
-    assert len(sql_files) >= 2
+    assert len(sql_files) >= 3
 
     combined = "\n".join(f.read_text(encoding="utf-8") for f in sql_files)
     assert "ENABLE ROW LEVEL SECURITY" in combined
     assert "catalog.price_history_scd2" in combined
     assert "private.merge_daily_snapshot" in combined
+    assert "private.is_household_member" in combined
+    assert "public.create_household_with_list" in combined
+    assert "public.create_household_invite" in combined
+    assert "public.accept_household_invite" in combined
+    assert "public.delete_my_account" in combined
     for rpc_name in (
         "public.buscar_productos",
         "public.comparar_producto",
@@ -184,9 +189,13 @@ def test_supabase_migrations_exist_and_enforce_rls_and_five_rpcs():
     ):
         assert rpc_name in combined
 
-    pgtap = Path("supabase/tests/01_catalog_rls_and_rpcs.sql")
-    assert pgtap.exists()
-    assert "SET LOCAL ROLE anon" in pgtap.read_text(encoding="utf-8")
+    pgtap_catalog = Path("supabase/tests/01_catalog_rls_and_rpcs.sql")
+    assert pgtap_catalog.exists()
+    assert "SET LOCAL ROLE anon" in pgtap_catalog.read_text(encoding="utf-8")
+
+    pgtap_households = Path("supabase/tests/02_app_households_rls.sql")
+    assert pgtap_households.exists()
+    assert "delete_my_account" in pgtap_households.read_text(encoding="utf-8")
 
 
 def test_sync_requires_db_url_when_not_dry_run():
