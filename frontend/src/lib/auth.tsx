@@ -20,7 +20,7 @@ interface AuthContextValue {
   updateProfile: (patch: Partial<Omit<UserProfile, 'user_id'>>) => Promise<boolean>
   ensureSession: () => Promise<User | null>
   sendMagicLink: (email: string) => Promise<AuthActionResult>
-  signInWithGoogle: () => Promise<AuthActionResult>
+  signInWithGoogle: (mode?: 'auto' | 'signin') => Promise<AuthActionResult>
   signOut: () => Promise<void>
   deleteAccount: () => Promise<AuthActionResult>
 }
@@ -36,8 +36,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const user = session?.user ?? null
   const isAnonymous = Boolean(user?.is_anonymous)
 
-  const fetchProfile = useCallback(async (uid: string): Promise<UserProfile | null> => {
+  const fetchProfile = useCallback(async (uid: string, authUser?: User | null): Promise<UserProfile | null> => {
     if (!supabase) return null
+    const googleName = String(
+      authUser?.user_metadata?.full_name || authUser?.user_metadata?.name || '',
+    ).trim()
+
     const { data, error } = await supabase
       .from('profiles')
       .select(
@@ -50,7 +54,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!data) {
       const { data: created } = await supabase
         .from('profiles')
-        .upsert({ user_id: uid }, { onConflict: 'user_id' })
+        .upsert({ user_id: uid, display_name: googleName }, { onConflict: 'user_id' })
         .select(
           'user_id, display_name, avatar_emoji, simple_mode, preferred_stores, exclusion_presets, custom_exclusions, monthly_budget_ars, active_household_id',
         )
@@ -60,6 +64,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return cast
     }
     const cast = data as UserProfile
+    // Si vinculó Google y todavía no tenía nombre guardado, autocompletar desde Google
+    if (!cast.display_name && googleName) {
+      const { data: updated } = await supabase
+        .from('profiles')
+        .update({ display_name: googleName })
+        .eq('user_id', uid)
+        .select(
+          'user_id, display_name, avatar_emoji, simple_mode, preferred_stores, exclusion_presets, custom_exclusions, monthly_budget_ars, active_household_id',
+        )
+        .single()
+      if (updated) {
+        const next = updated as UserProfile
+        setProfile(next)
+        return next
+      }
+    }
     setProfile(cast)
     return cast
   }, [])
@@ -98,12 +118,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const init = async () => {
       try {
+        // Si volvió de linkIdentity con identity_already_exists (cuenta Google ya existente en otro dispositivo),
+        // redirigir automáticamente a signInWithOAuth para entrar en esa cuenta existente.
+        if (typeof window !== 'undefined') {
+          const fullUrl = `${window.location.search}${window.location.hash}`
+          if (fullUrl.includes('identity_already_exists')) {
+            window.history.replaceState({}, '', window.location.pathname)
+            await sb.auth.signInWithOAuth({
+              provider: 'google',
+              options: { redirectTo: getAppUrl('perfil') },
+            })
+            return
+          }
+        }
+
         const { data } = await sb.auth.getSession()
         if (!mounted) return
 
         if (data.session) {
           setSession(data.session)
-          await fetchProfile(data.session.user.id)
+          await fetchProfile(data.session.user.id, data.session.user)
         } else {
           // Acceso inmediato sin registro: intenta sesión anónima silenciosa
           const { data: anonData, error: anonErr } = await sb.auth.signInAnonymously()
@@ -115,7 +149,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             }
           } else if (anonData.session) {
             setSession(anonData.session)
-            await fetchProfile(anonData.session.user.id)
+            await fetchProfile(anonData.session.user.id, anonData.session.user)
           }
         }
       } finally {
@@ -129,7 +163,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!mounted) return
       setSession(nextSession)
       if (nextSession?.user?.id) {
-        void fetchProfile(nextSession.user.id)
+        void fetchProfile(nextSession.user.id, nextSession.user)
       } else {
         setProfile(null)
       }
@@ -200,36 +234,39 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [user?.is_anonymous],
   )
 
-  const signInWithGoogle = useCallback(async (): Promise<AuthActionResult> => {
-    if (!supabase) {
-      return { ok: false, message: 'Supabase no está configurado.' }
-    }
-    const redirectTo = getAppUrl('perfil')
+  const signInWithGoogle = useCallback(
+    async (mode: 'auto' | 'signin' = 'auto'): Promise<AuthActionResult> => {
+      if (!supabase) {
+        return { ok: false, message: 'Supabase no está configurado.' }
+      }
+      const redirectTo = getAppUrl('perfil')
 
-    if (user?.is_anonymous) {
-      const { error } = await supabase.auth.linkIdentity({
+      if (mode === 'auto' && user?.is_anonymous) {
+        const { error } = await supabase.auth.linkIdentity({
+          provider: 'google',
+          options: { redirectTo },
+        })
+        if (!error) return { ok: true, message: 'Redirigiendo a Google…' }
+        // Fallback a signInWithOAuth si esa cuenta de Google ya existía o manual linking falló
+      }
+
+      const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: { redirectTo },
       })
-      if (!error) return { ok: true, message: 'Redirigiendo a Google…' }
-      // Fallback a signInWithOAuth si esa cuenta de Google ya existía
-    }
-
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: { redirectTo },
-    })
-    if (error) {
-      return {
-        ok: false,
-        message:
-          error.message.toLowerCase().includes('provider') || error.message.toLowerCase().includes('disabled')
-            ? 'Google OAuth todavía no está activado en el proyecto Supabase; podés entrar con Magic Link por email.'
-            : error.message,
+      if (error) {
+        return {
+          ok: false,
+          message:
+            error.message.toLowerCase().includes('provider') || error.message.toLowerCase().includes('disabled')
+              ? 'Google OAuth todavía no está activado en el proyecto Supabase; podés entrar con Magic Link por email.'
+              : error.message,
+        }
       }
-    }
-    return { ok: true, message: 'Redirigiendo a Google…' }
-  }, [user?.is_anonymous])
+      return { ok: true, message: 'Redirigiendo a Google…' }
+    },
+    [user?.is_anonymous],
+  )
 
   const signOut = useCallback(async () => {
     if (!supabase) return

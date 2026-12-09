@@ -74,9 +74,9 @@ function PerfilPage() {
     if (res.ok) setEmail('')
   }
 
-  const handleGoogle = async () => {
+  const handleGoogle = async (mode: 'auto' | 'signin' = 'auto') => {
     setAuthMsg(null)
-    const res = await signInWithGoogle()
+    const res = await signInWithGoogle(mode)
     if (!res.ok) setAuthMsg({ type: 'err', text: res.message })
   }
 
@@ -166,6 +166,32 @@ function PerfilPage() {
               </p>
             </div>
 
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => void handleGoogle('auto')}
+                className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white shadow-xs transition hover:bg-slate-800 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-100"
+              >
+                <RiGoogleLine className="h-4 w-4" />
+                {isAnonymous ? 'Guardar mi cuenta con Google' : 'Continuar con Google'}
+              </button>
+              {isAnonymous ? (
+                <button
+                  type="button"
+                  onClick={() => void handleGoogle('signin')}
+                  className="text-xs font-semibold text-teal-700 underline-offset-2 hover:underline dark:text-teal-400"
+                >
+                  ¿Ya tenés cuenta en otro dispositivo? Entrar con Google
+                </button>
+              ) : null}
+            </div>
+
+            <div className="relative flex items-center py-1">
+              <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+              <span className="mx-3 shrink-0 text-[11px] text-slate-400">o con tu email (Magic Link)</span>
+              <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+            </div>
+
             <form onSubmit={handleMagicLink} className="flex flex-wrap gap-2">
               <input
                 type="email"
@@ -178,23 +204,12 @@ function PerfilPage() {
               <button
                 type="submit"
                 disabled={sendingLink}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-teal-700 bg-white px-4 py-2 text-sm font-semibold text-teal-800 hover:bg-teal-50 disabled:opacity-50 dark:border-teal-500 dark:bg-slate-800 dark:text-teal-300"
               >
                 <RiMailSendLine className="h-4 w-4" />
                 {sendingLink ? 'Enviando…' : isAnonymous ? 'Vincular email' : 'Enviar Magic Link'}
               </button>
             </form>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void handleGoogle()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-              >
-                <RiGoogleLine className="h-4 w-4" />
-                {isAnonymous ? 'Vincular con Google' : 'Continuar con Google'}
-              </button>
-            </div>
           </div>
         ) : null}
 
